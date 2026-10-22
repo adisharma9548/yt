@@ -22,6 +22,7 @@ export const CompletionPage: React.FC<CompletionPageProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [selectedFailedItem, setSelectedFailedItem] = useState<QueueItemState | null>(null);
+  const [openFolderStatus, setOpenFolderStatus] = useState<string | null>(null);
 
   const summary = queueStatus.summary;
   const totalBytes = queueStatus.queue_items.reduce(
@@ -38,9 +39,18 @@ export const CompletionPage: React.FC<CompletionPageProps> = ({
 
   const handleOpenFolder = async () => {
     try {
-      await api.openFolder(downloadFolder);
+      setOpenFolderStatus(`Opening Windows Explorer for ${downloadFolder}...`);
+      const res = await api.openFolder(downloadFolder);
+      if (res.success) {
+        setOpenFolderStatus(`Opened in Windows Explorer: ${downloadFolder}`);
+        setTimeout(() => setOpenFolderStatus(null), 4000);
+      } else {
+        setOpenFolderStatus('Could not open folder in Explorer.');
+        setTimeout(() => setOpenFolderStatus(null), 4000);
+      }
     } catch {
-      // Ignore
+      setOpenFolderStatus('Failed to launch Windows Explorer.');
+      setTimeout(() => setOpenFolderStatus(null), 4000);
     }
   };
 
@@ -164,42 +174,51 @@ Destination:  ${downloadFolder}
         </div>
       )}
 
+      {/* Toast Feedback for Folder Open */}
+      {openFolderStatus && (
+        <div className="mb-4 p-3 bg-[#00FF66] text-black font-bold text-xs border-3 border-black shadow-brutal flex items-center gap-2 animate-in fade-in">
+          <Check className="w-4 h-4" />
+          <span>{openFolderStatus}</span>
+        </div>
+      )}
+
       {/* Final Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-4 p-6 bg-theme-card border-4 border-black shadow-brutal transition-colors duration-200">
         <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={handleOpenFolder}
-            className="neo-btn neo-btn-green text-sm px-5 py-3"
+            className="neo-btn neo-btn-green text-sm px-5 py-3 flex items-center gap-2"
+            title="Open download folder in Windows File Explorer"
           >
             <FolderOpen className="w-4 h-4" />
-            OPEN DOWNLOAD FOLDER
+            <span>OPEN DOWNLOAD FOLDER</span>
           </button>
 
           {failedItems.length > 0 && (
             <button
               onClick={onRetryFailed}
-              className="neo-btn neo-btn-yellow text-sm px-5 py-3"
+              className="neo-btn neo-btn-yellow text-sm px-5 py-3 flex items-center gap-2"
             >
               <RotateCcw className="w-4 h-4" />
-              RETRY FAILED ({failedItems.length})
+              <span>RETRY FAILED ({failedItems.length})</span>
             </button>
           )}
 
           <button
             onClick={handleCopyReport}
-            className="neo-btn neo-btn-white text-sm px-5 py-3"
+            className="neo-btn neo-btn-white text-sm px-5 py-3 flex items-center gap-2"
           >
             {copied ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
-            {copied ? 'COPIED!' : 'COPY REPORT'}
+            <span>{copied ? 'COPIED!' : 'COPY REPORT'}</span>
           </button>
         </div>
 
         <button
           onClick={onReset}
-          className="neo-btn neo-btn-dark text-sm px-5 py-3"
+          className="neo-btn neo-btn-dark text-sm px-5 py-3 flex items-center gap-2"
         >
           <Plus className="w-4 h-4 text-[#00FF66]" />
-          NEW DOWNLOAD
+          <span>NEW DOWNLOAD</span>
         </button>
       </div>
 

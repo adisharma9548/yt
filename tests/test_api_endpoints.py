@@ -66,3 +66,46 @@ def test_folder_validate_invalid():
     assert response.status_code == 400
     data = response.json()
     assert "detail" in data
+
+
+def test_filesystem_drives():
+    response = client.get("/api/filesystem/drives")
+    assert response.status_code == 200
+    data = response.json()
+    assert isinstance(data, list)
+    assert len(data) >= 1
+    assert "path" in data[0]
+    assert "free_mb" in data[0]
+
+
+def test_filesystem_quick_paths():
+    response = client.get("/api/filesystem/quick-paths")
+    assert response.status_code == 200
+    data = response.json()
+    assert isinstance(data, list)
+    names = [item["name"] for item in data]
+    assert "Downloads" in names or "Desktop" in names
+
+
+def test_filesystem_list(tmp_path):
+    # Create subfolder in tmp_path
+    sub = tmp_path / "SubFolderA"
+    sub.mkdir()
+    response = client.post("/api/filesystem/list", json={"path": str(tmp_path)})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert len(data["folders"]) == 1
+    assert data["folders"][0]["name"] == "SubFolderA"
+    assert len(data["breadcrumbs"]) >= 1
+
+
+def test_filesystem_create_folder(tmp_path):
+    response = client.post("/api/filesystem/create-folder", json={
+        "parent_path": str(tmp_path),
+        "folder_name": "NewVideosDir"
+    })
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert (tmp_path / "NewVideosDir").exists()

@@ -6,6 +6,10 @@ import type {
   QueueStatusResponse,
   FolderSelectResponse,
   HealthResponse,
+  QuickPathItem,
+  SystemDriveItem,
+  DirectoryListResponse,
+  CreateFolderResponse,
 } from './types';
 
 const API_BASE = '/api';
@@ -66,8 +70,31 @@ export const api = {
     return res.data;
   },
 
-  async openFolder(folder: string): Promise<{ success: boolean; folder: string }> {
+  async openFolder(folder: string): Promise<{ success: boolean; folder: string; message?: string }> {
     const res = await axios.post(`${API_BASE}/folder-open`, { folder });
+    return res.data;
+  },
+
+  async getDrives(): Promise<SystemDriveItem[]> {
+    const res = await axios.get<SystemDriveItem[]>(`${API_BASE}/filesystem/drives`);
+    return res.data;
+  },
+
+  async getQuickPaths(): Promise<QuickPathItem[]> {
+    const res = await axios.get<QuickPathItem[]>(`${API_BASE}/filesystem/quick-paths`);
+    return res.data;
+  },
+
+  async listDirectory(path?: string): Promise<DirectoryListResponse> {
+    const res = await axios.post<DirectoryListResponse>(`${API_BASE}/filesystem/list`, { path });
+    return res.data;
+  },
+
+  async createFolder(parent_path: string, folder_name: string): Promise<CreateFolderResponse> {
+    const res = await axios.post<CreateFolderResponse>(`${API_BASE}/filesystem/create-folder`, {
+      parent_path,
+      folder_name,
+    });
     return res.data;
   },
 };

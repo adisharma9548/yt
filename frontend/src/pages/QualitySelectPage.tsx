@@ -1,9 +1,22 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Play, Folder, FolderOpen, FileText, Settings2, ExternalLink, Check, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import {
+  ArrowLeft,
+  Play,
+  Folder,
+  FolderOpen,
+  FileText,
+  Settings2,
+  ExternalLink,
+  Check,
+  AlertCircle,
+  Sparkles,
+} from 'lucide-react';
 import { QualitySelector } from '../components/QualitySelector';
 import { FileEstimate } from '../components/FileEstimate';
+import { FolderExplorerModal } from '../components/FolderExplorerModal';
 import { generateFilenamePreview } from '../services/utils';
 import { api } from '../services/api';
+import type { QuickPathItem } from '../services/types';
 
 interface QualitySelectPageProps {
   selectedQuality: string;
@@ -44,12 +57,55 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
   onBack,
   sampleVideoTitle,
 }) => {
-  const [isBrowsingFolder, setIsBrowsingFolder] = useState(false);
+  const [isExplorerModalOpen, setIsExplorerModalOpen] = useState(false);
+  const [isBrowsingNative, setIsBrowsingNative] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [folderSuccess, setFolderSuccess] = useState<string | null>(null);
+  const [quickShortcuts, setQuickShortcuts] = useState<QuickPathItem[]>([]);
 
-  const handleBrowseFolder = async () => {
-    setIsBrowsingFolder(true);
+  // Load quick access directories on mount
+  useEffect(() => {
+    const fetchQuickPaths = async () => {
+      try {
+        const paths = await api.getQuickPaths();
+        setQuickShortcuts(paths);
+      } catch (err) {
+        console.error('Failed to fetch quick paths:', err);
+      }
+    };
+    fetchQuickPaths();
+  }, []);
+
+  // Handle selection from interactive in-app file explorer modal
+  const handleSelectFromExplorerModal = (newPath: string, freeMb: number) => {
+    onFolderChange(newPath);
+    if (freeMb > 0) {
+      onFreeSpaceChange(freeMb);
+    }
+    setFolderError(null);
+    setFolderSuccess(`Folder selected: ${newPath}`);
+    setTimeout(() => setFolderSuccess(null), 4000);
+  };
+
+  // Handle 1-click quick path selection
+  const handleQuickSelect = async (path: string) => {
+    onFolderChange(path);
+    setFolderError(null);
+    try {
+      const val = await api.validateFolder(path);
+      if (val.exists && val.writable) {
+        onFreeSpaceChange(val.free_space_mb);
+        setFolderSuccess(`Selected: ${path}`);
+        setTimeout(() => setFolderSuccess(null), 3000);
+      }
+    } catch (err: any) {
+      setFolderError(err.response?.data?.detail?.message || 'Directory could not be validated.');
+    }
+  };
+
+  // Handle native OS dialog trigger
+  const handleBrowseNativeFolder = async () => {
+    setIsBrowsingNative(true);
     setFolderError(null);
     setFolderSuccess(null);
     try {
@@ -66,7 +122,7 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
         setFolderError(errDetail?.message || 'Failed to select directory from dialog');
       }
     } finally {
-      setIsBrowsingFolder(false);
+      setIsBrowsingNative(false);
     }
   };
 
@@ -87,7 +143,13 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
 
   const handleOpenExplorer = async () => {
     try {
-      await api.openFolder(downloadFolder);
+      setFolderSuccess(`Opening Windows Explorer for ${downloadFolder || 'Downloads'}...`);
+      const res = await api.openFolder(downloadFolder);
+      if (res.success) {
+        setTimeout(() => setFolderSuccess(null), 4000);
+      } else {
+        setFolderError('Could not open Windows Explorer for this path.');
+      }
     } catch (err: any) {
       setFolderError('Could not open Windows Explorer for this path.');
     }
@@ -102,6 +164,15 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto py-8 px-4 font-mono">
+      {/* Interactive Folder Explorer Modal */}
+      <FolderExplorerModal
+        isOpen={isExplorerModalOpen}
+        initialPath={downloadFolder}
+        onSelect={handleSelectFromExplorerModal}
+        onClose={() => setIsExplorerModalOpen(false)}
+        onOpenNativeDialog={handleBrowseNativeFolder}
+      />
+
       {/* Header */}
       <div className="flex items-center justify-between gap-4 mb-6 pb-4 border-b-2 border-theme-subtle">
         <div>
@@ -215,7 +286,7 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
         </div>
       </div>
 
-      {/* 4. Destination Folder Selection & Direct Path Editing */}
+      {/* 4. Destination Folder Selection & File Explorer */}
       <div className="bg-theme-card border-3 border-black shadow-brutal p-6 mb-6 transition-colors duration-200">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2">
@@ -227,16 +298,62 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
           </span>
         </div>
 
-        {/* Hero Native Windows Explorer Browse Button */}
-        <button
-          type="button"
-          onClick={handleBrowseFolder}
-          disabled={isBrowsingFolder}
-          className="w-full neo-btn neo-btn-green py-3 text-sm font-black flex items-center justify-center gap-2 mb-4 shadow-brutal hover:translate-x-0.5 hover:translate-y-0.5 transition-all"
-        >
-          <FolderOpen className="w-4 h-4" />
-          <span>{isBrowsingFolder ? 'OPENING WINDOWS EXPLORER DIALOG...' : '📁 BROWSE WINDOWS FOLDER (SELECT ANY FOLDER)...'}</span>
-        </button>
+        {/* Dual Primary Explorer Buttons: In-App Interactive Browser & Native Windows Dialog */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+          <button
+            type="button"
+            onClick={() => setIsExplorerModalOpen(true)}
+            className="neo-btn neo-btn-green py-3 text-sm font-black flex items-center justify-center gap-2 shadow-brutal hover:translate-x-0.5 hover:translate-y-0.5 transition-all"
+          >
+            <FolderOpen className="w-4 h-4 fill-black" />
+            <span>📁 BROWSE FOLDERS (IN-APP EXPLORER)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleBrowseNativeFolder}
+            disabled={isBrowsingNative}
+            className="neo-btn neo-btn-white py-3 text-xs font-black flex items-center justify-center gap-2 shadow-brutal hover:translate-x-0.5 hover:translate-y-0.5 transition-all disabled:opacity-50"
+            title="Open native Windows folder dialog"
+          >
+            <ExternalLink className="w-4 h-4" />
+            <span>{isBrowsingNative ? 'OPENING OS DIALOG...' : '🪟 NATIVE WINDOWS DIALOG'}</span>
+          </button>
+        </div>
+
+        {/* 1-Click Quick Access Shortcuts Bar */}
+        {quickShortcuts.length > 0 && (
+          <div className="mb-4 p-3 bg-theme-surface border-2 border-black">
+            <div className="text-[11px] font-black text-theme-muted mb-2 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[#00FF66]" />
+              <span>ONE-CLICK QUICK DESTINATIONS:</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {quickShortcuts.map((sc) => {
+                const isCurrent = downloadFolder.toLowerCase() === sc.path.toLowerCase();
+                return (
+                  <button
+                    key={sc.name}
+                    type="button"
+                    onClick={() => handleQuickSelect(sc.path)}
+                    className={`text-xs px-2.5 py-1 border-2 border-black font-bold transition-all ${
+                      isCurrent
+                        ? 'bg-[#00FF66] text-black shadow-brutal-sm font-black'
+                        : 'bg-theme-card text-theme-text hover:bg-theme-cardHover'
+                    }`}
+                  >
+                    {sc.name === 'Downloads' && '📥 '}
+                    {sc.name === 'Videos' && '🎬 '}
+                    {sc.name === 'Desktop' && '🖥️ '}
+                    {sc.name === 'Documents' && '📄 '}
+                    {sc.name === 'Music' && '🎵 '}
+                    {sc.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Editable Folder Input Field with Direct Open Button */}
         <div className="flex flex-col sm:flex-row items-stretch gap-2 mb-2">
@@ -267,7 +384,7 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
         </div>
 
         <p className="text-[11px] text-theme-muted">
-          💡 Click <strong>BROWSE WINDOWS FOLDER</strong> to select any destination on your PC via the native Windows Explorer dialog, or type/paste your custom path above.
+          💡 Click <strong>BROWSE FOLDERS</strong> to explore directories & drives visually, use the one-click quick buttons, or click <strong>NATIVE WINDOWS DIALOG</strong>.
         </p>
 
         {folderSuccess && (

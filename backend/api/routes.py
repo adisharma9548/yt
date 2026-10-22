@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, List
 from fastapi import APIRouter, HTTPException, status
 
 from .schemas import (
@@ -13,10 +13,23 @@ from .schemas import (
     FolderSelectResponse,
     OpenFolderRequest,
     HealthResponse,
+    QuickPathItem,
+    SystemDriveItem,
+    DirectoryListRequest,
+    DirectoryListResponse,
+    CreateFolderRequest,
+    CreateFolderResponse,
 )
 from ..services.youtube_service import youtube_service
 from ..services.ffmpeg_service import ffmpeg_service
-from ..services.filesystem_service import validate_download_directory, open_folder_in_explorer
+from ..services.filesystem_service import (
+    validate_download_directory,
+    open_folder_in_explorer,
+    get_system_drives,
+    get_quick_access_paths,
+    list_directory_contents,
+    create_directory,
+)
 from ..downloader.queue_manager import queue_manager
 from ..models.enums import ExistingFilePolicy
 from ..utils.logger import logger
@@ -157,6 +170,32 @@ def retry_failed_videos(request: QueueActionRequest):
     }
 
 
+@router.get("/filesystem/drives", response_model=List[SystemDriveItem])
+def list_drives():
+    """Returns detected system drives with disk space metrics."""
+    return get_system_drives()
+
+
+@router.get("/filesystem/quick-paths", response_model=List[QuickPathItem])
+def list_quick_paths():
+    """Returns user's common directory shortcuts (Downloads, Videos, Desktop, etc.)."""
+    return get_quick_access_paths()
+
+
+@router.post("/filesystem/list", response_model=DirectoryListResponse)
+def list_directory(request: DirectoryListRequest):
+    """Lists subdirectories and breadcrumbs for the in-app interactive file explorer."""
+    result = list_directory_contents(request.path)
+    return DirectoryListResponse(**result)
+
+
+@router.post("/filesystem/create-folder", response_model=CreateFolderResponse)
+def make_folder(request: CreateFolderRequest):
+    """Creates a new folder in the specified directory."""
+    result = create_directory(request.parent_path, request.folder_name)
+    return CreateFolderResponse(**result)
+
+
 @router.post("/folder-select", response_model=FolderSelectResponse)
 def select_folder(request: FolderSelectRequest):
     """Opens native Windows folder picker dialog via clean subprocess."""
@@ -168,7 +207,7 @@ def select_folder(request: FolderSelectRequest):
     initial_dir = request.initial_folder if (request.initial_folder and Path(request.initial_folder).exists()) else str(DEFAULT_DOWNLOAD_DIR)
     rc, stdout, stderr = run_command_safe(
         [sys.executable, str(pick_script), title, initial_dir],
-        timeout_seconds=120
+        timeout_seconds=90
     )
     selected_dir = stdout.strip()
 
@@ -212,6 +251,10 @@ def validate_folder(request: OpenFolderRequest):
 
 @router.post("/folder-open")
 def open_folder(request: OpenFolderRequest):
-    """Opens the destination folder in Windows Explorer."""
+    """Opens the destination folder in Windows Explorer and brings window to front."""
     success = open_folder_in_explorer(request.folder)
-    return {"success": success, "folder": request.folder}
+    return {
+        "success": success,
+        "folder": request.folder,
+        "message": "Windows Explorer launched successfully" if success else "Failed to launch Windows Explorer"
+    }
