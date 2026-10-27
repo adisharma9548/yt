@@ -1,77 +1,6 @@
 import os
 import shutil
 import platform
-from pathlib import Path
-from typing import Dict, Any, Optional
-from ..utils.logger import logger
-from ..utils.subprocess_runner import run_command_safe
-
-
-def validate_download_directory(dir_path: str) -> Dict[str, Any]:
-    """
-    Validates that a path is a valid, writable directory.
-    Checks free space and returns directory info.
-    """
-    if not dir_path or not isinstance(dir_path, str):
-        return {
-            "valid": False,
-            "error": "Directory path cannot be empty",
-            "path": None,
-            "free_space_mb": 0
-        }
-
-    try:
-        resolved = Path(dir_path).resolve()
-
-        # If it doesn't exist, try to check if parent is writable and can create
-        if not resolved.exists():
-            resolved.mkdir(parents=True, exist_ok=True)
-
-        if not resolved.is_dir():
-            return {
-                "valid": False,
-                "error": f"Path is not a directory: {resolved}",
-                "path": str(resolved),
-                "free_space_mb": 0
-            }
-
-        # Check write permissions by touching a temp file
-        test_file = resolved / ".write_test_tmp"
-        try:
-            test_file.write_text("test")
-            test_file.unlink()
-        except Exception as e:
-            return {
-                "valid": False,
-                "error": f"Directory is not writable: {str(e)}",
-                "path": str(resolved),
-                "free_space_mb": 0
-            }
-
-        # Get free disk space
-        total, used, free = shutil.disk_usage(resolved)
-        free_mb = int(free / (1024 * 1024))
-
-        return {
-            "valid": True,
-            "error": None,
-            "path": str(resolved),
-            "free_space_mb": free_mb,
-            "total_space_mb": int(total / (1024 * 1024))
-        }
-
-    except Exception as e:
-        return {
-            "valid": False,
-            "error": f"Invalid directory path: {str(e)}",
-            "path": dir_path,
-            "free_space_mb": 0
-        }
-
-
-import os
-import shutil
-import platform
 import string
 import subprocess
 from pathlib import Path
@@ -282,6 +211,7 @@ def list_directory_contents(dir_path: Optional[str] = None) -> Dict[str, Any]:
 def create_directory(parent_path: str, new_name: str) -> Dict[str, Any]:
     """
     Creates a new subfolder in the specified parent directory.
+    Includes traversal check to guarantee directory stays within parent.
     """
     from ..utils.filename_sanitizer import sanitize_filename
     clean_name = sanitize_filename(new_name.strip())
@@ -293,11 +223,16 @@ def create_directory(parent_path: str, new_name: str) -> Dict[str, Any]:
         if not parent.exists() or not parent.is_dir():
             return {"success": False, "error": "Parent directory does not exist."}
 
-        target = parent / clean_name
+        target = (parent / clean_name).resolve()
+        try:
+            target.relative_to(parent)
+        except ValueError:
+            return {"success": False, "error": "Directory traversal detected."}
+
         target.mkdir(parents=True, exist_ok=True)
         return {
             "success": True,
-            "path": str(target.resolve()).replace("/", "\\"),
+            "path": str(target).replace("/", "\\"),
             "name": clean_name
         }
     except Exception as e:
@@ -306,8 +241,8 @@ def create_directory(parent_path: str, new_name: str) -> Dict[str, Any]:
 
 def open_folder_in_explorer(folder_path: str) -> bool:
     """
-    Robustly opens the target folder in Windows Explorer and brings it to foreground.
-    Handles path normalization, missing directories, and explorer focus.
+    Robustly opens the target folder in the system file manager.
+    Supports Windows Explorer, macOS Finder, and Linux xdg-open.
     """
     if not folder_path or not isinstance(folder_path, str) or not folder_path.strip():
         folder_path = str(Path.home() / "Downloads")
@@ -329,11 +264,19 @@ def open_folder_in_explorer(folder_path: str) -> bool:
                 return True
             except Exception as e:
                 logger.warning(f"subprocess explorer.exe error: {e}, attempting os.startfile")
-                os.startfile(norm_path)
-                return True
-        else:
-            run_command_safe(["explorer.exe", norm_path])
+                if hasattr(os, "startfile"):
+                    os.startfile(norm_path)
+                    return True
+                return False
+        elif platform.system() == "Darwin":
+            run_command_safe(["open", str(path)])
             return True
+        else:
+            xdg = shutil.which("xdg-open")
+            if xdg:
+                run_command_safe([xdg, str(path)])
+                return True
+            return False
     except Exception as e:
         logger.error(f"Failed to open explorer for {folder_path}: {e}")
         return False

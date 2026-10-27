@@ -1,21 +1,40 @@
 import asyncio
 from contextlib import asynccontextmanager
+import os
+from pathlib import Path
+import sys
+
+# Ensure repository root is in sys.path so 'backend' is resolvable in all runtime contexts
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
-from .config import HOST, PORT, CORS_ORIGINS, TEMP_DIR
-from .api.routes import router
-from .websocket.connection_manager import ws_manager
-from .downloader.queue_manager import queue_manager
-from .utils.logger import logger
+try:
+    from .config import HOST, PORT, CORS_ORIGINS, TEMP_DIR
+    from .api.routes import router
+    from .websocket.connection_manager import ws_manager
+    from .downloader.queue_manager import queue_manager
+    from .utils.logger import logger
+except (ImportError, ValueError):
+    from backend.config import HOST, PORT, CORS_ORIGINS, TEMP_DIR
+    from backend.api.routes import router
+    from backend.websocket.connection_manager import ws_manager
+    from backend.downloader.queue_manager import queue_manager
+    from backend.utils.logger import logger
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
     logger.info("Initializing YouTube Downloader backend...")
-    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    except (OSError, PermissionError):
+        pass
     loop = asyncio.get_running_loop()
     ws_manager.set_event_loop(loop)
     queue_manager.broadcast_callback = ws_manager.broadcast_sync
@@ -32,11 +51,12 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Configure CORS
+# Configure CORS safely (avoid wildcard credentials violation)
+allow_credentials = "*" not in CORS_ORIGINS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
-    allow_credentials=True,
+    allow_credentials=allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )

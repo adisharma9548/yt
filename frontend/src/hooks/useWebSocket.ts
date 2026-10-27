@@ -46,6 +46,8 @@ export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<number | undefined>(undefined);
   const unmountedRef = useRef(false);
+  const connectRef = useRef<() => void>(undefined);
+
   // Keep latest callback in a ref so a new callback doesn't tear down the socket
   const onMessageRef = useRef(onMessageReceived);
   useEffect(() => {
@@ -54,9 +56,23 @@ export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void
 
   const connect = useCallback(() => {
     try {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const host = window.location.port === '5173' ? '127.0.0.1:8000' : window.location.host;
-      const wsUrl = `${protocol}//${host}/ws`;
+      let wsUrl: string;
+      const customWs = import.meta.env.VITE_WS_URL?.trim();
+      const customApi = (import.meta.env.VITE_API_URL || import.meta.env.VITE_BACKEND_URL)?.trim();
+
+      if (customWs) {
+        wsUrl = customWs.endsWith('/ws') ? customWs : `${customWs.replace(/\/+$/, '')}/ws`;
+      } else if (customApi) {
+        // Derive ws/wss from configured backend HTTP/HTTPS URL
+        const cleanApi = customApi.replace(/\/+$/, '').replace(/\/api$/, '');
+        const wsProto = cleanApi.startsWith('https://') ? 'wss://' : 'ws://';
+        const hostWithoutProto = cleanApi.replace(/^https?:\/\//, '');
+        wsUrl = `${wsProto}${hostWithoutProto}/ws`;
+      } else {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const host = window.location.port === '5173' ? '127.0.0.1:8000' : window.location.host;
+        wsUrl = `${protocol}//${host}/ws`;
+      }
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
@@ -79,7 +95,7 @@ export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void
         if (unmountedRef.current) return; // don't reconnect after unmount
         // Attempt reconnect after 3 seconds
         reconnectTimeoutRef.current = window.setTimeout(() => {
-          connect();
+          connectRef.current?.();
         }, 3000);
       };
 
@@ -90,6 +106,10 @@ export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void
       setIsConnected(false);
     }
   }, []);
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
 
   useEffect(() => {
     unmountedRef.current = false;

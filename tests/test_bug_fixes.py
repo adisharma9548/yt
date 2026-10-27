@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from backend.main import app
 from backend.services.youtube_service import youtube_service
 from backend.services.ffmpeg_service import ffmpeg_service
+from backend.services.filesystem_service import create_directory
 from backend.downloader.queue_manager import QueueManager
 from backend.models.enums import DownloadStatus, ExistingFilePolicy
 from backend.utils.url_validator import (
@@ -152,3 +153,12 @@ def test_best_available_size_mapping():
     }
     res_pl = youtube_service._process_playlist(raw_playlist, "https://youtube.com/playlist?list=PL12345")
     assert "Best Available" in res_pl["videos"][0]["quality_sizes"]
+
+
+def test_create_directory_traversal_prevention(tmp_path):
+    """Verify create_directory sanitizes folder name and blocks path traversal."""
+    res = create_directory(str(tmp_path), "../../../escaped_dir")
+    # sanitize_filename strips ../ and illegal chars, ensuring creation inside tmp_path
+    if res["success"]:
+        created_path = Path(res["path"])
+        assert created_path.resolve().is_relative_to(tmp_path.resolve())

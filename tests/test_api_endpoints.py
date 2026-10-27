@@ -4,6 +4,11 @@ from backend.main import app
 client = TestClient(app)
 
 
+def test_vercel_entrypoint_import():
+    from api.index import app as vercel_app
+    assert vercel_app is app
+
+
 def test_health_check():
     response = client.get("/api/health")
     assert response.status_code == 200

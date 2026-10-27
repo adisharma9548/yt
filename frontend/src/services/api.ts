@@ -12,7 +12,16 @@ import type {
   CreateFolderResponse,
 } from './types';
 
-const API_BASE = '/api';
+function getApiBase(): string {
+  const envUrl = (import.meta.env.VITE_API_URL || import.meta.env.VITE_BACKEND_URL)?.trim();
+  if (!envUrl) {
+    return '/api';
+  }
+  const clean = envUrl.replace(/\/+$/, '');
+  return clean.endsWith('/api') ? clean : `${clean}/api`;
+}
+
+const API_BASE = getApiBase();
 
 export const api = {
   async getHealth(): Promise<HealthResponse> {
