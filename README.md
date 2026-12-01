@@ -278,62 +278,20 @@ All 57 tests cover URL normalization/validation, selection syntax parsing, Windo
 
 ```text
 yt/
-├── api/
-│   └── index.py                     # ASGI entrypoint wrapper
-├── backend/
-│   ├── api/
-│   │   ├── routes.py                # REST endpoints (/api/*)
-│   │   └── schemas.py               # Pydantic request/response models
-│   ├── downloader/
-│   │   ├── download_worker.py       # yt-dlp execution, retries, conflict policies
-│   │   ├── progress_tracker.py      # 500ms throttled progress emitter
-│   │   └── queue_manager.py         # Sequential worker thread & atomic state recovery
-│   ├── models/
-│   │   ├── enums.py                 # DownloadStatus, ExistingFilePolicy, NamingMode
-│   │   └── queue_item.py            # QueueItem & DownloadProgress dataclasses
-│   ├── services/
-│   │   ├── ffmpeg_service.py        # FFmpeg detection, merging, MP4 remuxing
-│   │   ├── filesystem_service.py    # Validation, explorer listing, OS file manager
-│   │   └── youtube_service.py       # yt-dlp metadata analysis & format selectors
-│   ├── utils/
-│   │   ├── filename_sanitizer.py    # Windows-safe filename & unique path helpers
-│   │   ├── logger.py                # Logging setup
-│   │   ├── open_folder_dialog.ps1   # Topmost Windows Forms folder picker
-│   │   ├── pick_folder.py           # PowerShell + Tkinter native folder picker
-│   │   ├── selection_parser.py      # 1-based range & index parser
-│   │   ├── subprocess_runner.py     # Safe shell=False subprocess wrapper
-│   │   └── url_validator.py         # YouTube URL normalization & ID extraction
-│   ├── websocket/
-│   │   └── connection_manager.py    # Thread-safe WebSocket broadcast manager
-│   ├── config.py                    # Paths, CORS, retry & server config
-│   ├── main.py                      # FastAPI app, lifespan, /ws endpoint
-│   └── requirements.txt             # Backend dependency mirror
-├── frontend/
-│   ├── public/                      # Favicon assets
-│   ├── src/
-│   │   ├── components/              # Navbar, SelectionControls, VideoTable, FolderExplorerModal, etc.
-│   │   ├── hooks/useWebSocket.ts    # Reconnecting WebSocket hook
-│   │   ├── pages/                   # 5 wizard step pages
-│   │   ├── services/                # Axios API client, TS interfaces, client utils
-│   │   ├── App.tsx                  # Wizard state & WebSocket/polling sync
-│   │   ├── index.css                # Tailwind & Neo-Brutalist theme variables
-│   │   └── main.tsx                 # React entry point
-│   ├── .env.example                 # Frontend env template
-│   ├── .oxlintrc.json               # Oxlint config
-│   ├── package.json                 # Frontend dependencies & scripts
-│   └── vite.config.ts               # Dev server + /api & /ws proxy
-├── scripts/
-│   ├── run_backend.ps1              # Windows backend launcher
-│   ├── run_frontend.ps1             # Windows frontend launcher
-│   └── setup_ffmpeg.py              # Portable Windows FFmpeg downloader
-├── tests/                           # Pytest test suite (57 tests)
-├── .env.example                     # Root env template
-├── .gitignore                       # Git exclusions
-├── Dockerfile                       # Container image with FFmpeg
-├── flaw.md                          # Architecture, flows & audit report
-├── INSTALL.md                       # Quick Windows install checklist
-├── pyproject.toml                   # Python packaging & pytest config
-└── requirements.txt                 # Python dependencies
+├── api/                  # ASGI entrypoint wrapper
+├── backend/              # FastAPI API, downloader engine, services & WebSockets
+├── frontend/             # React + TypeScript + Vite web interface
+├── scripts/              # Local startup and FFmpeg setup scripts
+├── tests/                # Automated pytest test suite
+├── .dockerignore         # Docker build exclusions
+├── .env.example          # Environment variable template
+├── .gitignore            # Git exclusions (.venv, node_modules, dist, .temp, etc.)
+├── Dockerfile            # Production container image with FFmpeg
+├── flaw.md               # Architecture, execution flows & audit report
+├── INSTALL.md            # Quick installation guide
+├── pyproject.toml        # Python packaging & pytest configuration
+├── README.md             # Project documentation & setup guide
+└── requirements.txt      # Python dependencies
 ```
 
 ---
