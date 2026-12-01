@@ -123,6 +123,9 @@ export const SelectionControls: React.FC<SelectionControlsProps> = ({
         <div className="flex flex-col sm:flex-row items-stretch gap-2">
           <div className="flex-1">
             <input
+              id="selection-expression-input"
+              name="selection_expression"
+              aria-label="Video selection expression"
               type="text"
               value={expression}
               onChange={(e) => handleApplyExpression(e.target.value)}
@@ -165,8 +168,12 @@ export const SelectionControls: React.FC<SelectionControlsProps> = ({
             </h4>
             <div className="grid grid-cols-2 gap-4 mb-4">
               <div>
-                <label className="text-xs text-theme-muted font-bold mb-1 block">FROM VIDEO #</label>
+                <label htmlFor="range-start-input" className="text-xs text-theme-muted font-bold mb-1 block">
+                  FROM VIDEO #
+                </label>
                 <input
+                  id="range-start-input"
+                  name="range_start"
                   type="number"
                   min="1"
                   max={totalVideos}
@@ -176,8 +183,12 @@ export const SelectionControls: React.FC<SelectionControlsProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs text-theme-muted font-bold mb-1 block">TO VIDEO #</label>
+                <label htmlFor="range-end-input" className="text-xs text-theme-muted font-bold mb-1 block">
+                  TO VIDEO #
+                </label>
                 <input
+                  id="range-end-input"
+                  name="range_end"
                   type="number"
                   min="1"
                   max={totalVideos}

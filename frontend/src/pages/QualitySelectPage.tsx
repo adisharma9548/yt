@@ -15,6 +15,10 @@ import { QualitySelector } from '../components/QualitySelector';
 import { FileEstimate } from '../components/FileEstimate';
 import { generateFilenamePreview } from '../services/utils';
 import { api } from '../services/api';
+import {
+  pickDirectoryWithNativeDialog,
+  type BrowserFileSystemDirectoryHandle,
+} from '../services/fileDialogs';
 
 interface QualitySelectPageProps {
   selectedQuality: string;
@@ -35,6 +39,8 @@ interface QualitySelectPageProps {
   onBack: () => void;
   sampleVideoTitle: string;
   defaultDownloadDir?: string;
+  directoryHandle?: BrowserFileSystemDirectoryHandle | null;
+  onDirectoryHandleChange?: (handle: BrowserFileSystemDirectoryHandle | null) => void;
   startError?: string | null;
 }
 
@@ -57,11 +63,14 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
   onBack,
   sampleVideoTitle,
   defaultDownloadDir,
+  directoryHandle,
+  onDirectoryHandleChange,
   startError,
 }) => {
   const [isBrowsingNative, setIsBrowsingNative] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [folderSuccess, setFolderSuccess] = useState<string | null>(null);
+  const [folderInfo, setFolderInfo] = useState<string | null>(null);
   const validateTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -90,24 +99,31 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
     }
   };
 
-  // Handle native OS dialog trigger
+  // Browser-native directory selection via showDirectoryPicker()
   const handleBrowseNativeFolder = async () => {
+    if (isBrowsingNative) return;
     setIsBrowsingNative(true);
     setFolderError(null);
     setFolderSuccess(null);
+    setFolderInfo(null);
     try {
-      const res = await api.selectFolder('Select Destination Directory for Downloads', downloadFolder);
-      if (res.folder) {
-        onFolderChange(res.folder);
-        onFreeSpaceChange(res.free_space_mb);
-        setFolderSuccess(`Folder selected: ${res.folder}`);
-        setTimeout(() => setFolderSuccess(null), 4000);
+      const res = await pickDirectoryWithNativeDialog();
+      if (!res.supported) {
+        setFolderInfo(
+          'Your browser does not support directory picking (File System Access API). Files will save to the configured path below, and you can download or export copies in Step 5.'
+        );
+        return;
       }
+      if (res.cancelled || !res.handle) {
+        return;
+      }
+      onDirectoryHandleChange?.(res.handle);
+      setFolderSuccess(
+        `Browser folder granted: "${res.handle.name}". Completed videos can be saved directly into this folder in Step 5.`
+      );
+      setTimeout(() => setFolderSuccess(null), 5000);
     } catch (err: any) {
-      const errDetail = err.response?.data?.detail;
-      if (errDetail?.error !== 'USER_CANCELLED') {
-        setFolderError(errDetail?.message || 'Failed to select directory from dialog');
-      }
+      setFolderError(err?.message || 'Permission to access the selected directory was denied.');
     } finally {
       setIsBrowsingNative(false);
     }
@@ -216,8 +232,12 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
 
         {namingMode === 'custom' && (
           <div className="mb-4">
-            <label className="text-xs text-theme-secondary font-bold block mb-1">CUSTOM PATTERN</label>
+            <label htmlFor="custom-template-input" className="text-xs text-theme-secondary font-bold block mb-1">
+              CUSTOM PATTERN
+            </label>
             <input
+              id="custom-template-input"
+              name="custom_template"
               type="text"
               value={customTemplate}
               onChange={(e) => onCustomTemplateChange(e.target.value)}
@@ -285,17 +305,17 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
           </span>
         </div>
 
-        {/* Standard Native OS Folder Picker & Default Reset */}
+        {/* Browser-Native Folder Picker & Default Reset */}
         <div className="flex flex-wrap items-center gap-3 mb-4">
           <button
             type="button"
             onClick={handleBrowseNativeFolder}
             disabled={isBrowsingNative}
             className="neo-btn neo-btn-green py-3 px-5 text-sm font-black flex items-center justify-center gap-2 shadow-brutal hover:translate-x-0.5 hover:translate-y-0.5 transition-all disabled:opacity-50"
-            title="Choose destination folder using your OS native folder dialog"
+            title="Select a folder using the browser's native directory picker"
           >
             <FolderOpen className="w-4 h-4 fill-black" />
-            <span>{isBrowsingNative ? 'OPENING SYSTEM DIALOG...' : 'CHOOSE FOLDER...'}</span>
+            <span>{isBrowsingNative ? 'SELECTING FOLDER...' : 'CHOOSE FOLDER...'}</span>
           </button>
 
           {defaultDownloadDir && downloadFolder.toLowerCase() !== defaultDownloadDir.toLowerCase() && (
@@ -311,14 +331,32 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
           )}
         </div>
 
+        {directoryHandle && (
+          <div className="mb-4 p-2.5 bg-[#00FF66]/20 border-2 border-black flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-theme-text">
+              BROWSER FOLDER SELECTED: <strong className="bg-[#00FF66] text-black px-1.5 py-0.5 border border-black">{directoryHandle.name}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => onDirectoryHandleChange?.(null)}
+              className="text-[11px] font-black underline text-theme-secondary hover:text-theme-text"
+            >
+              CLEAR
+            </button>
+          </div>
+        )}
+
         {/* Editable Folder Input Field with Direct OS Explorer Open */}
         <div className="flex flex-col sm:flex-row items-stretch gap-2 mb-2">
           <div className="relative flex-1">
             <input
+              id="destination-folder-input"
+              name="download_folder"
+              aria-label="Destination folder path"
               type="text"
               value={downloadFolder}
               onChange={(e) => handleManualPathInput(e.target.value)}
-              placeholder="Or paste a destination path, e.g. D:\Videos"
+              placeholder="Or paste a local path, e.g. D:\Videos"
               className="w-full neo-input text-sm py-2.5 px-4 font-bold pr-24"
             />
             <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2 pointer-events-none">
@@ -338,7 +376,7 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
             type="button"
             onClick={handleOpenExplorer}
             className="neo-btn neo-btn-white text-xs py-2 px-4 flex items-center justify-center gap-1.5 whitespace-nowrap"
-            title="Open currently selected folder in your system file manager"
+            title="Open local download folder in your system file manager"
           >
             <ExternalLink className="w-3.5 h-3.5" />
             <span>OPEN FOLDER</span>
@@ -346,8 +384,15 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
         </div>
 
         <p className="text-[11px] text-theme-muted">
-          Click <strong>CHOOSE FOLDER...</strong> to pick a folder with your operating system&apos;s native dialog, or keep your default Downloads folder. After downloading, you can also save copies directly through your browser&apos;s Save As dialog.
+          Click <strong>CHOOSE FOLDER...</strong> to grant browser access to a local directory via native picker, or keep your default Downloads folder. In Step 5, you can also save copies directly using the browser&apos;s Save As dialog.
         </p>
+
+        {folderInfo && (
+          <div className="mt-2 text-xs text-black bg-[#FFE600] p-2 border-2 border-black font-bold flex items-center gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+            <span>{folderInfo}</span>
+          </div>
+        )}
 
         {folderSuccess && (
           <div className="mt-2 text-xs text-black bg-[#00FF66] p-2 border-2 border-black font-bold flex items-center gap-1.5">

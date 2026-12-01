@@ -1,13 +1,31 @@
 import React, { useState } from 'react';
-import { AlertTriangle, FolderOpen, RotateCcw, Plus, Copy, Check, FileText, Download } from 'lucide-react';
+import {
+  AlertTriangle,
+  FolderOpen,
+  RotateCcw,
+  Plus,
+  Copy,
+  Check,
+  FileText,
+  Download,
+  FileDown,
+} from 'lucide-react';
 import type { QueueStatusResponse, QueueItemState } from '../services/types';
 import { formatBytes, formatTimeRemaining } from '../services/utils';
 import { api } from '../services/api';
+import {
+  saveFileWithNativeDialog,
+  saveUrlToDirectoryHandle,
+  VIDEO_MP4_FILTER,
+  REPORT_EXPORT_FILTERS,
+  type BrowserFileSystemDirectoryHandle,
+} from '../services/fileDialogs';
 import { ErrorModal } from '../components/ErrorModal';
 
 interface CompletionPageProps {
   queueStatus: QueueStatusResponse;
   downloadFolder: string;
+  directoryHandle?: BrowserFileSystemDirectoryHandle | null;
   elapsedSeconds: number;
   onRetryFailed: () => void;
   onReset: () => void;
@@ -16,14 +34,19 @@ interface CompletionPageProps {
 export const CompletionPage: React.FC<CompletionPageProps> = ({
   queueStatus,
   downloadFolder,
+  directoryHandle,
   elapsedSeconds,
   onRetryFailed,
   onReset,
 }) => {
   const [copied, setCopied] = useState(false);
   const [selectedFailedItem, setSelectedFailedItem] = useState<QueueItemState | null>(null);
-  const [openFolderStatus, setOpenFolderStatus] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savingItemId, setSavingItemId] = useState<string | null>(null);
+  const [isSavingAllToDir, setIsSavingAllToDir] = useState(false);
+  const [isExportingReport, setIsExportingReport] = useState(false);
+  const [exportFormat, setExportFormat] = useState<'txt' | 'json' | 'csv'>('txt');
 
   const summary = queueStatus.summary;
   const totalBytes = queueStatus.queue_items.reduce(
@@ -41,70 +64,57 @@ export const CompletionPage: React.FC<CompletionPageProps> = ({
     (i) => i.status === 'completed' || i.status === 'skipped'
   );
 
-  // Progressive enhancement: File System Access API (showSaveFilePicker) with <a download> fallback
+  const showSuccessToast = (msg: string) => {
+    setErrorMessage(null);
+    setStatusMessage(msg);
+    setTimeout(() => setStatusMessage(null), 4000);
+  };
+
+  // Progressive enhancement: showSaveFilePicker with Blob URL <a download> fallback
   const handleSaveCopy = async (item: QueueItemState) => {
-    const fileUrl = api.getDownloadFileUrl(item.id);
-    const savePicker = (window as unknown as {
-      showSaveFilePicker?: (opts?: {
-        suggestedName?: string;
-        types?: Array<{ description?: string; accept: Record<string, string[]> }>;
-      }) => Promise<{
-        createWritable: () => Promise<WritableStream>;
-      }>;
-    }).showSaveFilePicker;
-
-    if (typeof savePicker === 'function') {
-      try {
-        setSavingItemId(item.id);
-        const handle = await savePicker({
-          suggestedName: item.filename || `${item.title}.mp4`,
-          types: [{ description: 'MP4 Video', accept: { 'video/mp4': ['.mp4'] } }],
-        });
-        const response = await fetch(fileUrl);
-        if (!response.ok || !response.body) {
-          throw new Error('Failed to fetch downloaded file.');
-        }
-        const writable = await handle.createWritable();
-        await response.body.pipeTo(writable);
-        setOpenFolderStatus(`Saved copy: ${item.filename}`);
-        setTimeout(() => setOpenFolderStatus(null), 4000);
-        return;
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return;
-      } finally {
-        setSavingItemId(null);
-      }
-    }
-
-    // Standard browser download fallback (routes via Content-Disposition: attachment)
-    const link = document.createElement('a');
-    link.href = fileUrl;
-    link.download = item.filename || `${item.title}.mp4`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  const handleOpenFolder = async () => {
+    if (savingItemId === item.id) return;
+    setSavingItemId(item.id);
+    setErrorMessage(null);
     try {
-      setOpenFolderStatus(`Opening Windows Explorer for ${downloadFolder}...`);
-      const res = await api.openFolder(downloadFolder);
-      if (res.success) {
-        setOpenFolderStatus(`Opened in Windows Explorer: ${downloadFolder}`);
-        setTimeout(() => setOpenFolderStatus(null), 4000);
-      } else {
-        setOpenFolderStatus('Could not open folder in Explorer.');
-        setTimeout(() => setOpenFolderStatus(null), 4000);
-      }
-    } catch {
-      setOpenFolderStatus('Failed to launch Windows Explorer.');
-      setTimeout(() => setOpenFolderStatus(null), 4000);
+      const res = await saveFileWithNativeDialog({
+        suggestedName: item.filename || `${item.title}.mp4`,
+        types: VIDEO_MP4_FILTER,
+        url: api.getDownloadFileUrl(item.id),
+      });
+      if (res.cancelled) return;
+      showSuccessToast(
+        res.method === 'picker'
+          ? `Saved via Save As dialog: ${res.fileName}`
+          : `Started browser download: ${res.fileName}`
+      );
+    } catch (err: any) {
+      setErrorMessage(err?.message || `Could not save "${item.filename || item.title}".`);
+    } finally {
+      setSavingItemId(null);
     }
   };
 
-  const handleCopyReport = () => {
-    const report = `
-=========================================
+  const handleSaveAllToSelectedDirectory = async () => {
+    if (!directoryHandle || isSavingAllToDir || completedItems.length === 0) return;
+    setIsSavingAllToDir(true);
+    setErrorMessage(null);
+    try {
+      let savedCount = 0;
+      for (const item of completedItems) {
+        const name = item.filename || `${item.title}.mp4`;
+        await saveUrlToDirectoryHandle(directoryHandle, name, api.getDownloadFileUrl(item.id));
+        savedCount += 1;
+      }
+      showSuccessToast(`Saved ${savedCount} file(s) to browser folder "${directoryHandle.name}".`);
+    } catch (err: any) {
+      setErrorMessage(err?.message || `Failed saving files to "${directoryHandle.name}".`);
+    } finally {
+      setIsSavingAllToDir(false);
+    }
+  };
+
+  const buildReportText = () =>
+    `=========================================
       YOUTUBE DOWNLOAD COMPLETE REPORT
 =========================================
 Requested:    ${summary.total_requested} videos
@@ -116,9 +126,101 @@ Total Size:   ${formatBytes(totalBytes)}
 Elapsed Time: ${formatTimeRemaining(elapsedSeconds)}
 Avg Speed:    ${avgSpeed} MB/s
 Destination:  ${downloadFolder}
-=========================================
-`;
-    navigator.clipboard.writeText(report.trim());
+=========================================`;
+
+  const buildReportBlob = (fmt: 'txt' | 'json' | 'csv'): { blob: Blob; filename: string } => {
+    const queueId = queueStatus.queue_id || 'batch';
+    if (fmt === 'json') {
+      const payload = {
+        queue_id: queueStatus.queue_id,
+        overall_status: queueStatus.overall_status,
+        summary,
+        total_bytes: totalBytes,
+        elapsed_seconds: elapsedSeconds,
+        average_speed_mbps: avgSpeed,
+        destination: downloadFolder,
+        items: queueStatus.queue_items.map((i) => ({
+          index: i.playlist_index,
+          video_id: i.video_id,
+          title: i.title,
+          filename: i.filename,
+          quality: i.quality,
+          status: i.status,
+          bytes_downloaded: i.progress.bytes_downloaded,
+          error: i.error || null,
+        })),
+      };
+      return {
+        blob: new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
+        filename: `yt-report-${queueId}.json`,
+      };
+    }
+
+    if (fmt === 'csv') {
+      const escapeCsv = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+      const header = ['Index', 'Video ID', 'Title', 'Filename', 'Quality', 'Status', 'Bytes', 'Error'].join(',');
+      const rows = queueStatus.queue_items.map((i) =>
+        [
+          i.playlist_index,
+          i.video_id,
+          i.title,
+          i.filename,
+          i.quality,
+          i.status,
+          i.progress.bytes_downloaded,
+          i.error || '',
+        ]
+          .map(escapeCsv)
+          .join(',')
+      );
+      return {
+        blob: new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' }),
+        filename: `yt-report-${queueId}.csv`,
+      };
+    }
+
+    return {
+      blob: new Blob([buildReportText()], { type: 'text/plain;charset=utf-8' }),
+      filename: `yt-report-${queueId}.txt`,
+    };
+  };
+
+  const handleExportReport = async () => {
+    if (isExportingReport) return;
+    setIsExportingReport(true);
+    setErrorMessage(null);
+    try {
+      const { blob, filename } = buildReportBlob(exportFormat);
+      const res = await saveFileWithNativeDialog({
+        suggestedName: filename,
+        types: REPORT_EXPORT_FILTERS,
+        blob,
+      });
+      if (res.cancelled) return;
+      showSuccessToast(`Exported report: ${res.fileName || filename}`);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Failed to export execution report.');
+    } finally {
+      setIsExportingReport(false);
+    }
+  };
+
+  const handleOpenFolder = async () => {
+    try {
+      setStatusMessage(`Opening system folder for ${downloadFolder}...`);
+      const res = await api.openFolder(downloadFolder);
+      if (res.success) {
+        showSuccessToast(`Opened folder: ${downloadFolder}`);
+      } else {
+        setErrorMessage('Could not open folder in system file manager.');
+      }
+    } catch {
+      setErrorMessage('Failed to open local folder in system file manager.');
+    }
+  };
+
+  const handleCopyReport = () => {
+    navigator.clipboard.writeText(buildReportText());
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -134,7 +236,7 @@ Destination:  ${downloadFolder}
           DOWNLOAD BATCH FINISHED
         </h2>
         <p className="text-neutral-900 font-black text-sm max-w-lg mx-auto">
-          All queue tasks have concluded. Files are saved in your chosen Windows folder.
+          All queue tasks have concluded. Save copies via native Save As dialogs or open your local folder.
         </p>
       </div>
 
@@ -177,17 +279,31 @@ Destination:  ${downloadFolder}
         </div>
       </div>
 
-      {/* Saved Files (Browser Save As / Download) */}
+      {/* Saved Files (Browser Save As / Directory Handle / Download Fallback) */}
       {completedItems.length > 0 && (
         <div className="bg-theme-card border-3 border-black shadow-brutal p-6 mb-8">
-          <div className="flex items-center justify-between mb-4 border-b border-theme-subtle pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-theme-subtle pb-2">
             <h4 className="font-black text-base text-theme-text uppercase flex items-center gap-2">
               <Download className="w-4 h-4 text-[#00FF66]" />
               <span>SAVED FILES ({completedItems.length})</span>
             </h4>
-            <span className="text-[11px] text-theme-muted font-bold">
-              SAVE COPY VIA BROWSER DIALOG
-            </span>
+            <div className="flex items-center gap-2">
+              {directoryHandle && (
+                <button
+                  type="button"
+                  onClick={handleSaveAllToSelectedDirectory}
+                  disabled={isSavingAllToDir}
+                  className="neo-btn neo-btn-green text-[11px] px-3 py-1.5 disabled:opacity-50"
+                >
+                  {isSavingAllToDir
+                    ? 'SAVING TO FOLDER...'
+                    : `SAVE ALL TO "${directoryHandle.name}"`}
+                </button>
+              )}
+              <span className="text-[11px] text-theme-muted font-bold">
+                NATIVE SAVE AS / DOWNLOAD
+              </span>
+            </div>
           </div>
 
           <div className="divide-y divide-theme-subtle max-h-64 overflow-y-auto text-xs">
@@ -264,11 +380,18 @@ Destination:  ${downloadFolder}
         </div>
       )}
 
-      {/* Toast Feedback for Folder Open */}
-      {openFolderStatus && (
+      {/* Toast Feedback */}
+      {statusMessage && (
         <div className="mb-4 p-3 bg-[#00FF66] text-black font-bold text-xs border-3 border-black shadow-brutal flex items-center gap-2 animate-in fade-in">
-          <Check className="w-4 h-4" />
-          <span>{openFolderStatus}</span>
+          <Check className="w-4 h-4 flex-shrink-0" />
+          <span>{statusMessage}</span>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div className="mb-4 p-3 bg-[#FF3366] text-white font-bold text-xs border-3 border-black shadow-brutal flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <span>{errorMessage}</span>
         </div>
       )}
 
@@ -278,7 +401,7 @@ Destination:  ${downloadFolder}
           <button
             onClick={handleOpenFolder}
             className="neo-btn neo-btn-green text-sm px-5 py-3 flex items-center gap-2"
-            title="Open download folder in Windows File Explorer"
+            title="Open local download folder in system file manager"
           >
             <FolderOpen className="w-4 h-4" />
             <span>OPEN DOWNLOAD FOLDER</span>
@@ -296,11 +419,36 @@ Destination:  ${downloadFolder}
 
           <button
             onClick={handleCopyReport}
-            className="neo-btn neo-btn-white text-sm px-5 py-3 flex items-center gap-2"
+            className="neo-btn neo-btn-white text-sm px-4 py-3 flex items-center gap-2"
           >
             {copied ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
             <span>{copied ? 'COPIED!' : 'COPY REPORT'}</span>
           </button>
+
+          <div className="flex items-stretch">
+            <select
+              id="report-export-format"
+              name="report_format"
+              aria-label="Report export format"
+              value={exportFormat}
+              onChange={(e) => setExportFormat(e.target.value as 'txt' | 'json' | 'csv')}
+              className="neo-input py-2 px-2.5 text-xs font-bold border-r-0"
+            >
+              <option value="txt">.TXT</option>
+              <option value="json">.JSON</option>
+              <option value="csv">.CSV</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleExportReport}
+              disabled={isExportingReport}
+              className="neo-btn neo-btn-yellow text-sm px-4 py-3 flex items-center gap-2 disabled:opacity-50"
+              title="Export execution report using browser native Save As dialog"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>{isExportingReport ? 'EXPORTING...' : 'EXPORT REPORT'}</span>
+            </button>
+          </div>
         </div>
 
         <button

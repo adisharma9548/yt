@@ -13,6 +13,7 @@ import type {
   HealthResponse,
   QueueStatusResponse,
 } from './services/types';
+import type { BrowserFileSystemDirectoryHandle } from './services/fileDialogs';
 import { generateFilenamePreview } from './services/utils';
 
 export const App: React.FC = () => {
@@ -83,6 +84,7 @@ export const App: React.FC = () => {
 
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [startError, setStartError] = useState<string | null>(null);
+  const [directoryHandle, setDirectoryHandle] = useState<BrowserFileSystemDirectoryHandle | null>(null);
   const timerRef = useRef<number | undefined>(undefined);
 
   // Initial Health Check, Default Folder & Crash-Recovery Queue Check
@@ -409,6 +411,8 @@ export const App: React.FC = () => {
             onBack={() => setCurrentStep(2)}
             sampleVideoTitle={metadata.videos[0]?.title || ''}
             defaultDownloadDir={health?.default_download_dir || ''}
+            directoryHandle={directoryHandle}
+            onDirectoryHandleChange={setDirectoryHandle}
             startError={startError}
           />
         )}
@@ -429,6 +433,7 @@ export const App: React.FC = () => {
           <CompletionPage
             queueStatus={queueStatus}
             downloadFolder={downloadFolder}
+            directoryHandle={directoryHandle}
             elapsedSeconds={elapsedSeconds}
             onRetryFailed={handleRetryFailed}
             onReset={handleReset}

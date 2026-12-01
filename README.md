@@ -67,7 +67,10 @@ flowchart TD
 - **Quality Fallback & AAC/MP4 Remuxing**: Requests up to 4K (`2160p`), `1440p`, `1080p`, `720p`, `480p`, or `360p` preferring `m4a`/AAC audio, and automatically falls back to the highest available stream or remuxes with FFmpeg.
 - **Cross-Platform Filename Sanitizer**: Strips invalid Windows characters (`\ / : * ? " < > |`), escapes Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`), and preserves Unicode/emoji titles.
 - **Conflict Policies**: Supports `Skip Existing`, `Overwrite`, and `Ask` (auto-numbered unique filenames).
-- **Standard OS & Browser File Saving**: Defaults to your system `Downloads` folder, lets you pick any custom folder via the **native OS folder dialog**, and provides progressive-enhancement browser **Save As...** (`showSaveFilePicker` with standard browser download fallback) for completed files.
+- **Browser-Native File & Folder Dialogs**:
+  - **Import URLs (`showOpenFilePicker` + `<input type="file">` + Drag & Drop)**: Import `.txt`, `.csv`, or `.json` link lists using your browser's native Open File dialog or drag-and-drop.
+  - **Directory Selection (`showDirectoryPicker`)**: Grant explicit browser access to a destination folder in supported Chromium browsers (with graceful fallback to the configured folder / browser download on unsupported browsers).
+  - **Save As & Report Export (`showSaveFilePicker` + Blob Fallback)**: Save downloaded MP4 videos and export execution reports (`.txt`, `.json`, `.csv`) via native Save As dialogs in Chromium or standard Blob URL `<a download>` links in Firefox/Safari.
 - **Live Two-Level Progress & Queue Controls**: Real-time WebSocket + polling fallback showing per-video MB/s speed, ETA, and overall batch progress with **Pause**, **Resume**, **Skip Current**, **Cancel All**, and **Retry Failed**.
 - **Automatic Retries & Crash Recovery**: Retries failed items up to 3 times (`5s`, `15s`, `45s` backoff) and saves local queue state so interrupted downloads load safely paused and can be resumed on restart.
 - **Dark & Light Neo-Brutalist Themes**: Toggleable high-contrast theme persisted in `localStorage`.
