@@ -123,7 +123,7 @@ cd path\to\yt
 .\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
 
-All 53 tests will run and pass, validating:
+All 54 tests will run and pass, validating:
 - YouTube domain & URL regex parsing
 - Filename sanitization & Windows reserved names (CON, AUX, NUL)
 - Selection range parser (`1-5, 10`, `all`, deduplication, out-of-range rejections)

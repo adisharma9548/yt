@@ -1,9 +1,9 @@
 /**
- * Browser-native file dialog utilities using progressive enhancement:
+ * Browser-native file dialog utilities:
  * - File System Access API (showOpenFilePicker, showSaveFilePicker, showDirectoryPicker)
- *   where supported (Chromium browsers: Chrome, Edge)
- * - Standard HTML <input type="file"> and Blob URL <a download> fallbacks
- *   for cross-browser compatibility (Firefox, Safari, etc.)
+ *   for native Windows/macOS/Linux Save As, Open File, and Folder Picker dialogs
+ * - Explicit browser-compatibility guidance when File System Access API is unsupported
+ *   (never silently downloading into the default Downloads folder)
  */
 
 export interface FileAcceptFilter {
@@ -132,7 +132,7 @@ export async function openFilesWithNativeDialog(
       if (isAbortError(err)) {
         return { files: [], cancelled: true, method: 'picker' };
       }
-      // Fall through to standard <input type="file"> on non-abort security/browser errors
+      // Fall through to standard <input type="file"> on non-abort browser restriction errors
     }
   }
 
@@ -167,7 +167,6 @@ export async function openFilesWithNativeDialog(
       finish([], true);
     });
 
-    // Fallback cancel detection for older browsers without input 'cancel' event
     const onWindowFocus = () => {
       window.setTimeout(() => {
         if (!settled && (!input.files || input.files.length === 0)) {
@@ -182,31 +181,76 @@ export async function openFilesWithNativeDialog(
   });
 }
 
+export interface PickSaveHandleResult {
+  supported: boolean;
+  cancelled: boolean;
+  handle: BrowserFileSystemFileHandle | null;
+}
+
+/**
+ * Opens window.showSaveFilePicker() so the user manually selects drive, folder,
+ * filename, and extension. Never silently falls back to Downloads.
+ */
+export async function pickSaveFileHandle(params: {
+  suggestedName: string;
+  types?: FileAcceptFilter[];
+}): Promise<PickSaveHandleResult> {
+  const savePicker = getPickerWindow().showSaveFilePicker;
+  if (typeof savePicker !== 'function') {
+    return { supported: false, cancelled: false, handle: null };
+  }
+
+  try {
+    const handle = await savePicker({
+      suggestedName: params.suggestedName,
+      types: params.types,
+    });
+    return { supported: true, cancelled: false, handle };
+  } catch (err) {
+    if (isAbortError(err)) {
+      return { supported: true, cancelled: true, handle: null };
+    }
+    throw err;
+  }
+}
+
+export async function writeBlobToFileHandle(
+  handle: BrowserFileSystemFileHandle,
+  blob: Blob
+): Promise<void> {
+  const writable = await handle.createWritable();
+  await writable.write(blob);
+  await writable.close();
+}
+
+export async function writeUrlToFileHandle(
+  handle: BrowserFileSystemFileHandle,
+  url: string
+): Promise<void> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Download failed with status ${response.status}`);
+  }
+  const writable = await handle.createWritable();
+  if (response.body) {
+    await response.body.pipeTo(writable);
+  } else {
+    await writable.write(await response.blob());
+    await writable.close();
+  }
+}
+
 export interface SaveFileResult {
   saved: boolean;
   cancelled: boolean;
-  method: 'picker' | 'blob-download';
+  unsupported: boolean;
   fileName?: string;
 }
 
 /**
- * Triggers a Blob download via temporary Object URL + <a download>.
- */
-export function triggerBlobDownload(blob: Blob, fileName: string): void {
-  const objectUrl = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = objectUrl;
-  link.download = fileName;
-  link.style.display = 'none';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
-}
-
-/**
- * Saves a Blob or remote file URL using showSaveFilePicker when supported,
- * with automatic Blob URL + <a download> fallback for Firefox/Safari.
+ * Saves a Blob or remote file URL strictly through window.showSaveFilePicker().
+ * When unsupported (e.g., Firefox/Safari), returns { unsupported: true } instead of
+ * silently downloading into the browser's default Downloads folder.
  */
 export async function saveFileWithNativeDialog(params: {
   suggestedName: string;
@@ -215,67 +259,98 @@ export async function saveFileWithNativeDialog(params: {
   url?: string;
 }): Promise<SaveFileResult> {
   const { suggestedName, types, blob, url } = params;
-  const savePicker = getPickerWindow().showSaveFilePicker;
+  const pick = await pickSaveFileHandle({ suggestedName, types });
 
-  if (typeof savePicker === 'function') {
-    try {
-      const handle = await savePicker({ suggestedName, types });
-
-      if (blob) {
-        const writable = await handle.createWritable();
-        await writable.write(blob);
-        await writable.close();
-      } else if (url) {
-        const response = await fetch(url);
-        if (!response.ok) {
-          throw new Error(`Download failed with status ${response.status}`);
-        }
-        const writable = await handle.createWritable();
-        if (response.body) {
-          await response.body.pipeTo(writable);
-        } else {
-          await writable.write(await response.blob());
-          await writable.close();
-        }
-      }
-
-      return {
-        saved: true,
-        cancelled: false,
-        method: 'picker',
-        fileName: handle.name || suggestedName,
-      };
-    } catch (err) {
-      if (isAbortError(err)) {
-        return { saved: false, cancelled: true, method: 'picker' };
-      }
-      // Re-throw fetch/IO errors instead of silently masking server failures
-      if (!url || (err instanceof Error && err.message.startsWith('Download failed'))) {
-        throw err;
-      }
-    }
+  if (!pick.supported) {
+    return { saved: false, cancelled: false, unsupported: true };
+  }
+  if (pick.cancelled || !pick.handle) {
+    return { saved: false, cancelled: true, unsupported: false };
   }
 
-  // Fallback: fetch Blob (if URL given) and trigger standard <a download> via Object URL
-  let downloadBlob = blob;
-  if (!downloadBlob && url) {
-    const response = await fetch(url);
+  if (blob) {
+    await writeBlobToFileHandle(pick.handle, blob);
+  } else if (url) {
+    await writeUrlToFileHandle(pick.handle, url);
+  } else {
+    throw new Error('No file data provided to save.');
+  }
+
+  return {
+    saved: true,
+    cancelled: false,
+    unsupported: false,
+    fileName: pick.handle.name || suggestedName,
+  };
+}
+
+/**
+ * Explicit user-confirmed download helper for unsupported browsers AFTER the user
+ * has been shown instructions to enable "Always ask where to save files".
+ * Never called automatically.
+ */
+export async function triggerExplicitUserConfirmedDownload(params: {
+  fileName: string;
+  blob?: Blob;
+  url?: string;
+}): Promise<void> {
+  let downloadBlob = params.blob;
+  if (!downloadBlob && params.url) {
+    const response = await fetch(params.url);
     if (!response.ok) {
       throw new Error(`Download failed with status ${response.status}`);
     }
     downloadBlob = await response.blob();
   }
-
   if (!downloadBlob) {
-    throw new Error('No file data provided to save.');
+    throw new Error('No file data available to download.');
   }
 
-  triggerBlobDownload(downloadBlob, suggestedName);
+  const objectUrl = URL.createObjectURL(downloadBlob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = params.fileName;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+}
+
+export interface BrowserCompatibilityInfo {
+  browserName: string;
+  steps: string[];
+}
+
+export function getBrowserSaveSettingsInstructions(): BrowserCompatibilityInfo {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  if (/Firefox/i.test(ua)) {
+    return {
+      browserName: 'Mozilla Firefox',
+      steps: [
+        'Open Firefox Settings (menu ≡ -> Settings).',
+        'Scroll down to General -> Files and Applications -> Downloads.',
+        'Select "Always ask you where to save files".',
+      ],
+    };
+  }
+  if (/Safari/i.test(ua) && !/Chrome|Edg/i.test(ua)) {
+    return {
+      browserName: 'Safari',
+      steps: [
+        'Open Safari Settings (Safari -> Settings...).',
+        'Go to the General tab.',
+        'Set "File download location" to "Ask for each download".',
+      ],
+    };
+  }
   return {
-    saved: true,
-    cancelled: false,
-    method: 'blob-download',
-    fileName: suggestedName,
+    browserName: 'Your Browser',
+    steps: [
+      'Open your browser Settings -> Downloads.',
+      'Enable "Ask where to save each file before downloading" (or "Always ask you where to save files").',
+      'Alternatively, use Chrome or Microsoft Edge for direct native Save As dialogs.',
+    ],
   };
 }
 
@@ -295,7 +370,7 @@ export async function pickDirectoryWithNativeDialog(): Promise<DirectoryPickerRe
   }
 
   try {
-    const handle = await dirPicker({ mode: 'readwrite', startIn: 'downloads' });
+    const handle = await dirPicker({ mode: 'readwrite' });
     return { handle, cancelled: false, supported: true };
   } catch (err) {
     if (isAbortError(err)) {

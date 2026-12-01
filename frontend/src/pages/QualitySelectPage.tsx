@@ -9,14 +9,19 @@ import {
   ExternalLink,
   Check,
   AlertCircle,
-  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
 import { QualitySelector } from '../components/QualitySelector';
 import { FileEstimate } from '../components/FileEstimate';
 import { generateFilenamePreview } from '../services/utils';
 import { api } from '../services/api';
 import {
+  pickSaveFileHandle,
   pickDirectoryWithNativeDialog,
+  supportsSaveFilePicker,
+  getBrowserSaveSettingsInstructions,
+  VIDEO_MP4_FILTER,
+  type BrowserFileSystemFileHandle,
   type BrowserFileSystemDirectoryHandle,
 } from '../services/fileDialogs';
 
@@ -38,7 +43,8 @@ interface QualitySelectPageProps {
   onStartDownload: () => void;
   onBack: () => void;
   sampleVideoTitle: string;
-  defaultDownloadDir?: string;
+  pendingFileHandle?: BrowserFileSystemFileHandle | null;
+  onPendingFileHandleChange?: (handle: BrowserFileSystemFileHandle | null) => void;
   directoryHandle?: BrowserFileSystemDirectoryHandle | null;
   onDirectoryHandleChange?: (handle: BrowserFileSystemDirectoryHandle | null) => void;
   startError?: string | null;
@@ -62,7 +68,8 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
   onStartDownload,
   onBack,
   sampleVideoTitle,
-  defaultDownloadDir,
+  pendingFileHandle,
+  onPendingFileHandleChange,
   directoryHandle,
   onDirectoryHandleChange,
   startError,
@@ -71,7 +78,11 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
   const [folderError, setFolderError] = useState<string | null>(null);
   const [folderSuccess, setFolderSuccess] = useState<string | null>(null);
   const [folderInfo, setFolderInfo] = useState<string | null>(null);
+  const [showAdvancedPath, setShowAdvancedPath] = useState(Boolean(downloadFolder.trim()));
   const validateTimerRef = useRef<number | undefined>(undefined);
+
+  const hasSavePicker = supportsSaveFilePicker();
+  const compatInfo = !hasSavePicker ? getBrowserSaveSettingsInstructions() : null;
 
   useEffect(() => {
     return () => {
@@ -81,49 +92,52 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
     };
   }, []);
 
-  // Reset destination back to default OS Downloads folder
-  const handleResetToDefault = async () => {
-    const target = defaultDownloadDir?.trim();
-    if (!target) return;
-    onFolderChange(target);
-    setFolderError(null);
-    try {
-      const val = await api.validateFolder(target);
-      if (val.writable) {
-        onFreeSpaceChange(val.free_space_mb);
-        setFolderSuccess(`Reset to default folder: ${val.folder}`);
-        setTimeout(() => setFolderSuccess(null), 3000);
-      }
-    } catch (err: any) {
-      setFolderError(err.response?.data?.detail?.message || 'Default folder could not be validated.');
-    }
-  };
+  const previewName = generateFilenamePreview(
+    sampleVideoTitle || 'Introduction to Python',
+    1,
+    namingMode,
+    customTemplate
+  );
 
-  // Browser-native directory selection via showDirectoryPicker()
-  const handleBrowseNativeFolder = async () => {
+  // Open browser-native Save As dialog (single file) or Directory Picker (multi-video batch)
+  const handleChooseSaveLocation = async () => {
     if (isBrowsingNative) return;
     setIsBrowsingNative(true);
     setFolderError(null);
     setFolderSuccess(null);
     setFolderInfo(null);
+
     try {
-      const res = await pickDirectoryWithNativeDialog();
-      if (!res.supported) {
-        setFolderInfo(
-          'Your browser does not support directory picking (File System Access API). Files will save to the configured path below, and you can download or export copies in Step 5.'
-        );
-        return;
+      if (selectedCount === 1) {
+        const res = await pickSaveFileHandle({
+          suggestedName: previewName,
+          types: VIDEO_MP4_FILTER,
+        });
+        if (!res.supported) {
+          setFolderInfo(
+            'Your browser does not support window.showSaveFilePicker(). See the browser settings instructions below so you are prompted where to save.'
+          );
+          return;
+        }
+        if (res.cancelled || !res.handle) return;
+        onPendingFileHandleChange?.(res.handle);
+        setFolderSuccess(`Save As destination selected: "${res.handle.name}".`);
+        setTimeout(() => setFolderSuccess(null), 5000);
+      } else {
+        const res = await pickDirectoryWithNativeDialog();
+        if (!res.supported) {
+          setFolderInfo(
+            'Your browser does not support directory picking (File System Access API). See the browser settings instructions below to choose locations per download.'
+          );
+          return;
+        }
+        if (res.cancelled || !res.handle) return;
+        onDirectoryHandleChange?.(res.handle);
+        setFolderSuccess(`Destination folder selected: "${res.handle.name}".`);
+        setTimeout(() => setFolderSuccess(null), 5000);
       }
-      if (res.cancelled || !res.handle) {
-        return;
-      }
-      onDirectoryHandleChange?.(res.handle);
-      setFolderSuccess(
-        `Browser folder granted: "${res.handle.name}". Completed videos can be saved directly into this folder in Step 5.`
-      );
-      setTimeout(() => setFolderSuccess(null), 5000);
     } catch (err: any) {
-      setFolderError(err?.message || 'Permission to access the selected directory was denied.');
+      setFolderError(err?.message || 'Permission to access the selected save location was denied.');
     } finally {
       setIsBrowsingNative(false);
     }
@@ -136,7 +150,7 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
     }
     const trimmed = newPath.trim();
     if (!trimmed) {
-      setFolderError('Destination folder path is required.');
+      setFolderError(null);
       return;
     }
     validateTimerRef.current = window.setTimeout(async () => {
@@ -154,25 +168,19 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
   };
 
   const handleOpenExplorer = async () => {
+    if (!downloadFolder.trim()) return;
     try {
-      setFolderSuccess(`Opening Windows Explorer for ${downloadFolder || 'Downloads'}...`);
+      setFolderSuccess(`Opening system folder for ${downloadFolder}...`);
       const res = await api.openFolder(downloadFolder);
       if (res.success) {
         setTimeout(() => setFolderSuccess(null), 4000);
       } else {
-        setFolderError('Could not open Windows Explorer for this path.');
+        setFolderError('Could not open system folder for this path.');
       }
     } catch {
-      setFolderError('Could not open Windows Explorer for this path.');
+      setFolderError('Could not open system folder for this path.');
     }
   };
-
-  const previewName = generateFilenamePreview(
-    sampleVideoTitle || 'Introduction to Python',
-    1,
-    namingMode,
-    customTemplate
-  );
 
   return (
     <div className="max-w-5xl mx-auto py-8 px-4 font-mono">
@@ -183,7 +191,7 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
             DOWNLOAD CONFIGURATION
           </h2>
           <p className="text-xs text-theme-secondary">
-            Define container quality, target Windows filesystem path, and file naming templates.
+            Define container quality, file naming templates, and choose your exact Save As destination.
           </p>
         </div>
         <button onClick={onBack} className="neo-btn neo-btn-dark text-xs">
@@ -249,7 +257,7 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
 
         {/* Live Preview */}
         <div className="bg-theme-surface border-2 border-black p-3 text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
-          <span className="text-theme-muted font-bold">FILENAME PREVIEW:</span>
+          <span className="text-theme-muted font-bold">SUGGESTED FILENAME:</span>
           <span className="text-black bg-[#00FF66] px-1.5 py-0.5 border border-black font-black truncate">{previewName}</span>
         </div>
       </div>
@@ -266,12 +274,12 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
             {
               id: 'skip',
               label: 'SKIP EXISTING (RECOMMENDED)',
-              desc: 'If file already exists on disk, mark as skipped and proceed without re-downloading.',
+              desc: 'If file already exists at a custom path, mark as skipped without re-downloading.',
             },
             {
               id: 'overwrite',
               label: 'OVERWRITE FILES',
-              desc: 'Force fresh download and replace any conflicting files in destination directory.',
+              desc: 'Force fresh download and replace any conflicting files.',
             },
           ].map((p) => (
             <button
@@ -293,98 +301,144 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
         </div>
       </div>
 
-      {/* 4. Save Location (Standard Native OS Picker + Default Downloads Folder) */}
+      {/* 4. Save Location (Strict Native Save As / User-Selected Destination) */}
       <div className="bg-theme-card border-3 border-black shadow-brutal p-6 mb-6 transition-colors duration-200">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2">
             <Folder className="w-5 h-5 text-[#00FF66]" />
-            <h3 className="font-black text-lg text-theme-text">SAVE LOCATION</h3>
+            <h3 className="font-black text-lg text-theme-text">SAVE LOCATION (USER CHOICE)</h3>
           </div>
           <span className="text-xs text-theme-secondary font-bold">
-            DEFAULTS TO YOUR SYSTEM DOWNLOADS FOLDER
+            NO AUTOMATIC DOWNLOADS FOLDER
           </span>
         </div>
 
-        {/* Browser-Native Folder Picker & Default Reset */}
         <div className="flex flex-wrap items-center gap-3 mb-4">
           <button
             type="button"
-            onClick={handleBrowseNativeFolder}
+            onClick={handleChooseSaveLocation}
             disabled={isBrowsingNative}
             className="neo-btn neo-btn-green py-3 px-5 text-sm font-black flex items-center justify-center gap-2 shadow-brutal hover:translate-x-0.5 hover:translate-y-0.5 transition-all disabled:opacity-50"
-            title="Select a folder using the browser's native directory picker"
+            title={
+              selectedCount === 1
+                ? 'Open native Save As dialog to choose drive, folder, and filename'
+                : 'Open native directory picker to choose batch save folder'
+            }
           >
             <FolderOpen className="w-4 h-4 fill-black" />
-            <span>{isBrowsingNative ? 'SELECTING FOLDER...' : 'CHOOSE FOLDER...'}</span>
+            <span>
+              {isBrowsingNative
+                ? 'OPENING DIALOG...'
+                : selectedCount === 1
+                ? 'CHOOSE SAVE AS LOCATION...'
+                : 'CHOOSE DESTINATION FOLDER...'}
+            </span>
           </button>
 
-          {defaultDownloadDir && downloadFolder.toLowerCase() !== defaultDownloadDir.toLowerCase() && (
-            <button
-              type="button"
-              onClick={handleResetToDefault}
-              className="neo-btn neo-btn-white py-3 px-4 text-xs font-black flex items-center justify-center gap-1.5"
-              title="Reset destination to your default Downloads folder"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>USE DOWNLOADS FOLDER</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowAdvancedPath((prev) => !prev)}
+            className="neo-btn neo-btn-white py-3 px-4 text-xs font-black"
+          >
+            {showAdvancedPath ? 'HIDE MANUAL PATH' : 'ENTER LOCAL PATH (OPTIONAL)'}
+          </button>
         </div>
 
-        {directoryHandle && (
+        {pendingFileHandle && selectedCount === 1 && (
           <div className="mb-4 p-2.5 bg-[#00FF66]/20 border-2 border-black flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-theme-text">
-              BROWSER FOLDER SELECTED: <strong className="bg-[#00FF66] text-black px-1.5 py-0.5 border border-black">{directoryHandle.name}</strong>
+              SAVE AS TARGET: <strong className="bg-[#00FF66] text-black px-1.5 py-0.5 border border-black">{pendingFileHandle.name}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => onPendingFileHandleChange?.(null)}
+              className="text-[11px] font-black underline text-theme-secondary hover:text-theme-text"
+            >
+              CLEAR (CHOOSE AGAIN ON START)
+            </button>
+          </div>
+        )}
+
+        {directoryHandle && selectedCount > 1 && (
+          <div className="mb-4 p-2.5 bg-[#00FF66]/20 border-2 border-black flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-theme-text">
+              SELECTED FOLDER: <strong className="bg-[#00FF66] text-black px-1.5 py-0.5 border border-black">{directoryHandle.name}</strong>
             </span>
             <button
               type="button"
               onClick={() => onDirectoryHandleChange?.(null)}
               className="text-[11px] font-black underline text-theme-secondary hover:text-theme-text"
             >
-              CLEAR
+              CLEAR (CHOOSE AGAIN ON START)
             </button>
           </div>
         )}
 
-        {/* Editable Folder Input Field with Direct OS Explorer Open */}
-        <div className="flex flex-col sm:flex-row items-stretch gap-2 mb-2">
-          <div className="relative flex-1">
-            <input
-              id="destination-folder-input"
-              name="download_folder"
-              aria-label="Destination folder path"
-              type="text"
-              value={downloadFolder}
-              onChange={(e) => handleManualPathInput(e.target.value)}
-              placeholder="Or paste a local path, e.g. D:\Videos"
-              className="w-full neo-input text-sm py-2.5 px-4 font-bold pr-24"
-            />
-            <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2 pointer-events-none">
-              <span
-                className={`text-[10px] px-2 py-0.5 border border-black font-bold ${
-                  !downloadFolder.trim() || folderError
-                    ? 'bg-[#FF3366] text-white'
-                    : 'bg-[#00FF66] text-black'
-                }`}
-              >
-                {!downloadFolder.trim() ? 'REQUIRED' : folderError ? 'INVALID' : 'PATH SET'}
+        {compatInfo && (
+          <div className="mb-4 p-4 bg-[#FFE600] text-black border-3 border-black text-xs space-y-2">
+            <div className="font-black flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+              <span>
+                NATIVE SAVE AS PICKER NOT SUPPORTED IN {compatInfo.browserName.toUpperCase()}
               </span>
             </div>
+            <p className="font-bold">
+              To avoid silently saving into your default Downloads folder, enable manual save prompting in your browser settings before saving in Step 5:
+            </p>
+            <ol className="list-decimal list-inside space-y-1 font-bold">
+              {compatInfo.steps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
           </div>
+        )}
 
-          <button
-            type="button"
-            onClick={handleOpenExplorer}
-            className="neo-btn neo-btn-white text-xs py-2 px-4 flex items-center justify-center gap-1.5 whitespace-nowrap"
-            title="Open local download folder in your system file manager"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>OPEN FOLDER</span>
-          </button>
-        </div>
+        {showAdvancedPath && (
+          <div className="flex flex-col sm:flex-row items-stretch gap-2 mb-3">
+            <div className="relative flex-1">
+              <input
+                id="destination-folder-input"
+                name="download_folder"
+                aria-label="Optional local folder path"
+                type="text"
+                value={downloadFolder}
+                onChange={(e) => handleManualPathInput(e.target.value)}
+                placeholder="Optional: leave blank to use native Save As dialog, or paste e.g. D:\Videos"
+                className="w-full neo-input text-sm py-2.5 px-4 font-bold pr-24"
+              />
+              <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2 pointer-events-none">
+                <span
+                  className={`text-[10px] px-2 py-0.5 border border-black font-bold ${
+                    folderError
+                      ? 'bg-[#FF3366] text-white'
+                      : downloadFolder.trim()
+                      ? 'bg-[#00FF66] text-black'
+                      : 'bg-theme-surface text-theme-muted'
+                  }`}
+                >
+                  {folderError ? 'INVALID' : downloadFolder.trim() ? 'PATH SET' : 'SAVE AS'}
+                </span>
+              </div>
+            </div>
+
+            {downloadFolder.trim() && (
+              <button
+                type="button"
+                onClick={handleOpenExplorer}
+                className="neo-btn neo-btn-white text-xs py-2 px-4 flex items-center justify-center gap-1.5 whitespace-nowrap"
+                title="Open this local folder in your system file manager"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>OPEN FOLDER</span>
+              </button>
+            )}
+          </div>
+        )}
 
         <p className="text-[11px] text-theme-muted">
-          Click <strong>CHOOSE FOLDER...</strong> to grant browser access to a local directory via native picker, or keep your default Downloads folder. In Step 5, you can also save copies directly using the browser&apos;s Save As dialog.
+          {selectedCount === 1
+            ? 'Clicking START DOWNLOAD QUEUE will open the native Save As dialog so you can choose the drive, folder, and filename (cancelling the dialog cancels the download). Nothing is auto-saved to Downloads.'
+            : 'Clicking START DOWNLOAD QUEUE will prompt you to choose a destination folder for this batch, and Step 5 also provides individual Save As dialogs for every video.'}
         </p>
 
         {folderInfo && (
@@ -430,14 +484,14 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
             READY TO START QUEUE
           </div>
           <div className="text-xs text-theme-secondary">
-            {selectedCount} videos queued for sequential download in {selectedQuality}.
+            {selectedCount} video(s) selected in {selectedQuality}.
           </div>
         </div>
 
         <button
           type="button"
           onClick={onStartDownload}
-          disabled={selectedCount === 0 || !downloadFolder.trim() || !!folderError}
+          disabled={selectedCount === 0 || !!folderError}
           className="neo-btn neo-btn-green text-base px-8 py-4 shadow-brutal active:translate-x-1 active:translate-y-1 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Play className="w-5 h-5 fill-black" />

@@ -35,7 +35,7 @@ export interface DownloadVideoRequest {
 
 export interface StartDownloadRequest {
   videos: DownloadVideoRequest[];
-  download_folder: string;
+  download_folder?: string;
   existing_file_policy: 'skip' | 'overwrite' | 'ask';
 }
 

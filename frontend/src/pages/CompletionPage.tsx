@@ -9,6 +9,7 @@ import {
   FileText,
   Download,
   FileDown,
+  X,
 } from 'lucide-react';
 import type { QueueStatusResponse, QueueItemState } from '../services/types';
 import { formatBytes, formatTimeRemaining } from '../services/utils';
@@ -16,6 +17,8 @@ import { api } from '../services/api';
 import {
   saveFileWithNativeDialog,
   saveUrlToDirectoryHandle,
+  triggerExplicitUserConfirmedDownload,
+  getBrowserSaveSettingsInstructions,
   VIDEO_MP4_FILTER,
   REPORT_EXPORT_FILTERS,
   type BrowserFileSystemDirectoryHandle,
@@ -27,8 +30,17 @@ interface CompletionPageProps {
   downloadFolder: string;
   directoryHandle?: BrowserFileSystemDirectoryHandle | null;
   elapsedSeconds: number;
+  isAutoSaving?: boolean;
+  autoSaveNotice?: string | null;
+  autoSaveError?: string | null;
   onRetryFailed: () => void;
   onReset: () => void;
+}
+
+interface PendingManualFallback {
+  fileName: string;
+  url?: string;
+  blob?: Blob;
 }
 
 export const CompletionPage: React.FC<CompletionPageProps> = ({
@@ -36,6 +48,9 @@ export const CompletionPage: React.FC<CompletionPageProps> = ({
   downloadFolder,
   directoryHandle,
   elapsedSeconds,
+  isAutoSaving = false,
+  autoSaveNotice,
+  autoSaveError,
   onRetryFailed,
   onReset,
 }) => {
@@ -47,6 +62,8 @@ export const CompletionPage: React.FC<CompletionPageProps> = ({
   const [isSavingAllToDir, setIsSavingAllToDir] = useState(false);
   const [isExportingReport, setIsExportingReport] = useState(false);
   const [exportFormat, setExportFormat] = useState<'txt' | 'json' | 'csv'>('txt');
+  const [unsupportedFallback, setUnsupportedFallback] = useState<PendingManualFallback | null>(null);
+  const [isConfirmingFallback, setIsConfirmingFallback] = useState(false);
 
   const summary = queueStatus.summary;
   const totalBytes = queueStatus.queue_items.reduce(
@@ -64,31 +81,36 @@ export const CompletionPage: React.FC<CompletionPageProps> = ({
     (i) => i.status === 'completed' || i.status === 'skipped'
   );
 
+  const compatInfo = getBrowserSaveSettingsInstructions();
+
   const showSuccessToast = (msg: string) => {
     setErrorMessage(null);
     setStatusMessage(msg);
-    setTimeout(() => setStatusMessage(null), 4000);
+    setTimeout(() => setStatusMessage(null), 5000);
   };
 
-  // Progressive enhancement: showSaveFilePicker with Blob URL <a download> fallback
+  // Strict native Save As via window.showSaveFilePicker(); never silently downloads to Downloads
   const handleSaveCopy = async (item: QueueItemState) => {
     if (savingItemId === item.id) return;
+    const fileName = item.filename || `${item.title}.mp4`;
+    const fileUrl = api.getDownloadFileUrl(item.id);
+
     setSavingItemId(item.id);
     setErrorMessage(null);
     try {
       const res = await saveFileWithNativeDialog({
-        suggestedName: item.filename || `${item.title}.mp4`,
+        suggestedName: fileName,
         types: VIDEO_MP4_FILTER,
-        url: api.getDownloadFileUrl(item.id),
+        url: fileUrl,
       });
       if (res.cancelled) return;
-      showSuccessToast(
-        res.method === 'picker'
-          ? `Saved via Save As dialog: ${res.fileName}`
-          : `Started browser download: ${res.fileName}`
-      );
+      if (res.unsupported) {
+        setUnsupportedFallback({ fileName, url: fileUrl });
+        return;
+      }
+      showSuccessToast(`Saved to chosen destination: ${res.fileName}`);
     } catch (err: any) {
-      setErrorMessage(err?.message || `Could not save "${item.filename || item.title}".`);
+      setErrorMessage(err?.message || `Could not save "${fileName}".`);
     } finally {
       setSavingItemId(null);
     }
@@ -105,7 +127,7 @@ export const CompletionPage: React.FC<CompletionPageProps> = ({
         await saveUrlToDirectoryHandle(directoryHandle, name, api.getDownloadFileUrl(item.id));
         savedCount += 1;
       }
-      showSuccessToast(`Saved ${savedCount} file(s) to browser folder "${directoryHandle.name}".`);
+      showSuccessToast(`Saved ${savedCount} file(s) to chosen folder "${directoryHandle.name}".`);
     } catch (err: any) {
       setErrorMessage(err?.message || `Failed saving files to "${directoryHandle.name}".`);
     } finally {
@@ -125,7 +147,7 @@ Failed:       ${summary.failed} videos
 Total Size:   ${formatBytes(totalBytes)}
 Elapsed Time: ${formatTimeRemaining(elapsedSeconds)}
 Avg Speed:    ${avgSpeed} MB/s
-Destination:  ${downloadFolder}
+Destination:  ${downloadFolder.trim() || directoryHandle?.name || 'User-selected via Save As'}
 =========================================`;
 
   const buildReportBlob = (fmt: 'txt' | 'json' | 'csv'): { blob: Blob; filename: string } => {
@@ -138,7 +160,7 @@ Destination:  ${downloadFolder}
         total_bytes: totalBytes,
         elapsed_seconds: elapsedSeconds,
         average_speed_mbps: avgSpeed,
-        destination: downloadFolder,
+        destination: downloadFolder.trim() || directoryHandle?.name || 'Save As dialog',
         items: queueStatus.queue_items.map((i) => ({
           index: i.playlist_index,
           video_id: i.video_id,
@@ -197,7 +219,11 @@ Destination:  ${downloadFolder}
         blob,
       });
       if (res.cancelled) return;
-      showSuccessToast(`Exported report: ${res.fileName || filename}`);
+      if (res.unsupported) {
+        setUnsupportedFallback({ fileName: filename, blob });
+        return;
+      }
+      showSuccessToast(`Exported report to: ${res.fileName || filename}`);
     } catch (err: any) {
       setErrorMessage(err?.message || 'Failed to export execution report.');
     } finally {
@@ -205,7 +231,24 @@ Destination:  ${downloadFolder}
     }
   };
 
+  const handleConfirmUnsupportedFallback = async () => {
+    if (!unsupportedFallback || isConfirmingFallback) return;
+    setIsConfirmingFallback(true);
+    setErrorMessage(null);
+    try {
+      await triggerExplicitUserConfirmedDownload(unsupportedFallback);
+      const name = unsupportedFallback.fileName;
+      setUnsupportedFallback(null);
+      showSuccessToast(`Browser prompt download triggered for "${name}".`);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Failed to download file.');
+    } finally {
+      setIsConfirmingFallback(false);
+    }
+  };
+
   const handleOpenFolder = async () => {
+    if (!downloadFolder.trim()) return;
     try {
       setStatusMessage(`Opening system folder for ${downloadFolder}...`);
       const res = await api.openFolder(downloadFolder);
@@ -236,9 +279,28 @@ Destination:  ${downloadFolder}
           DOWNLOAD BATCH FINISHED
         </h2>
         <p className="text-neutral-900 font-black text-sm max-w-lg mx-auto">
-          All queue tasks have concluded. Save copies via native Save As dialogs or open your local folder.
+          Choose your exact destination drive, folder, and filename using Save As below.
         </p>
       </div>
+
+      {/* Auto-save feedback from pre-selected Save As / Directory Picker */}
+      {isAutoSaving && (
+        <div className="mb-6 p-4 bg-[#FFE600] text-black font-bold text-xs border-3 border-black shadow-brutal">
+          Writing downloaded media to your selected Save As destination...
+        </div>
+      )}
+      {autoSaveNotice && (
+        <div className="mb-6 p-4 bg-[#00FF66] text-black font-bold text-xs border-3 border-black shadow-brutal flex items-center gap-2">
+          <Check className="w-4 h-4 flex-shrink-0" />
+          <span>{autoSaveNotice}</span>
+        </div>
+      )}
+      {autoSaveError && (
+        <div className="mb-6 p-4 bg-[#FF3366] text-white font-bold text-xs border-3 border-black shadow-brutal flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <span>{autoSaveError}</span>
+        </div>
+      )}
 
       {/* Summary Matrix */}
       <div className="bg-theme-card border-4 border-black shadow-brutal p-6 mb-8 text-theme-text transition-colors duration-200">
@@ -279,13 +341,13 @@ Destination:  ${downloadFolder}
         </div>
       </div>
 
-      {/* Saved Files (Browser Save As / Directory Handle / Download Fallback) */}
+      {/* Saved Files (Strict Native Save As per file) */}
       {completedItems.length > 0 && (
         <div className="bg-theme-card border-3 border-black shadow-brutal p-6 mb-8">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-theme-subtle pb-2">
             <h4 className="font-black text-base text-theme-text uppercase flex items-center gap-2">
               <Download className="w-4 h-4 text-[#00FF66]" />
-              <span>SAVED FILES ({completedItems.length})</span>
+              <span>READY TO SAVE ({completedItems.length})</span>
             </h4>
             <div className="flex items-center gap-2">
               {directoryHandle && (
@@ -301,7 +363,7 @@ Destination:  ${downloadFolder}
                 </button>
               )}
               <span className="text-[11px] text-theme-muted font-bold">
-                NATIVE SAVE AS / DOWNLOAD
+                CHOOSE DESTINATION VIA SAVE AS
               </span>
             </div>
           </div>
@@ -324,7 +386,7 @@ Destination:  ${downloadFolder}
                   type="button"
                   onClick={() => handleSaveCopy(item)}
                   disabled={savingItemId === item.id}
-                  className="neo-btn neo-btn-white text-[11px] px-3 py-1.5 flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                  className="neo-btn neo-btn-green text-[11px] px-3 py-1.5 flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{savingItemId === item.id ? 'SAVING...' : 'SAVE AS...'}</span>
@@ -398,14 +460,16 @@ Destination:  ${downloadFolder}
       {/* Final Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-4 p-6 bg-theme-card border-4 border-black shadow-brutal transition-colors duration-200">
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={handleOpenFolder}
-            className="neo-btn neo-btn-green text-sm px-5 py-3 flex items-center gap-2"
-            title="Open local download folder in system file manager"
-          >
-            <FolderOpen className="w-4 h-4" />
-            <span>OPEN DOWNLOAD FOLDER</span>
-          </button>
+          {downloadFolder.trim() && (
+            <button
+              onClick={handleOpenFolder}
+              className="neo-btn neo-btn-green text-sm px-5 py-3 flex items-center gap-2"
+              title="Open custom local folder in system file manager"
+            >
+              <FolderOpen className="w-4 h-4" />
+              <span>OPEN LOCAL FOLDER</span>
+            </button>
+          )}
 
           {failedItems.length > 0 && (
             <button
@@ -443,7 +507,7 @@ Destination:  ${downloadFolder}
               onClick={handleExportReport}
               disabled={isExportingReport}
               className="neo-btn neo-btn-yellow text-sm px-4 py-3 flex items-center gap-2 disabled:opacity-50"
-              title="Export execution report using browser native Save As dialog"
+              title="Export execution report using native Save As dialog"
             >
               <FileDown className="w-4 h-4" />
               <span>{isExportingReport ? 'EXPORTING...' : 'EXPORT REPORT'}</span>
@@ -459,6 +523,65 @@ Destination:  ${downloadFolder}
           <span>NEW DOWNLOAD</span>
         </button>
       </div>
+
+      {/* Unsupported Browser Save As Instructions Modal (never silently drops into Downloads) */}
+      {unsupportedFallback && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-theme-card border-4 border-black shadow-brutal-lg max-w-lg w-full text-theme-text p-6 relative">
+            <button
+              type="button"
+              onClick={() => setUnsupportedFallback(null)}
+              aria-label="Close compatibility notice"
+              className="absolute top-4 right-4 p-1.5 bg-theme-surface border-2 border-black"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 bg-[#FFE600] text-black border-2 border-black flex items-center justify-center">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div>
+                <span className="text-xs font-bold uppercase text-[#FF3366]">
+                  NATIVE SAVE AS DIALOG UNSUPPORTED
+                </span>
+                <h3 className="text-lg font-black">{compatInfo.browserName}</h3>
+              </div>
+            </div>
+
+            <p className="text-xs text-theme-secondary mb-3">
+              Your browser does not support <code>window.showSaveFilePicker()</code>. To avoid silently saving{' '}
+              <strong>{unsupportedFallback.fileName}</strong> into your default Downloads folder, enable manual save prompting first:
+            </p>
+
+            <ol className="list-decimal list-inside bg-theme-surface border-2 border-black p-3 text-xs space-y-1.5 mb-5 font-bold">
+              {compatInfo.steps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setUnsupportedFallback(null)}
+                className="neo-btn neo-btn-dark text-xs"
+              >
+                CANCEL (DO NOT DOWNLOAD)
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmUnsupportedFallback}
+                disabled={isConfirmingFallback}
+                className="neo-btn neo-btn-green text-xs disabled:opacity-50"
+              >
+                {isConfirmingFallback
+                  ? 'STARTING...'
+                  : 'I ENABLED "ASK ALWAYS" — SAVE NOW'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Error Details Modal */}
       {selectedFailedItem && (

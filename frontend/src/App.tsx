@@ -13,7 +13,17 @@ import type {
   HealthResponse,
   QueueStatusResponse,
 } from './services/types';
-import type { BrowserFileSystemDirectoryHandle } from './services/fileDialogs';
+import {
+  pickSaveFileHandle,
+  pickDirectoryWithNativeDialog,
+  writeUrlToFileHandle,
+  saveUrlToDirectoryHandle,
+  supportsSaveFilePicker,
+  supportsDirectoryPicker,
+  VIDEO_MP4_FILTER,
+  type BrowserFileSystemFileHandle,
+  type BrowserFileSystemDirectoryHandle,
+} from './services/fileDialogs';
 import { generateFilenamePreview } from './services/utils';
 
 export const App: React.FC = () => {
@@ -48,7 +58,7 @@ export const App: React.FC = () => {
   const [metadata, setMetadata] = useState<AnalyzeResponse | null>(null);
   const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
 
-  // Configuration Settings
+  // Configuration Settings (downloadFolder stays empty by default; never force Downloads)
   const [selectedQuality, setSelectedQuality] = useState<string>('Best Available');
   const [downloadFolder, setDownloadFolder] = useState<string>('');
   const [freeSpaceMb, setFreeSpaceMb] = useState<number>(500000);
@@ -84,18 +94,86 @@ export const App: React.FC = () => {
 
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [startError, setStartError] = useState<string | null>(null);
+  const [pendingFileHandle, setPendingFileHandle] = useState<BrowserFileSystemFileHandle | null>(null);
   const [directoryHandle, setDirectoryHandle] = useState<BrowserFileSystemDirectoryHandle | null>(null);
-  const timerRef = useRef<number | undefined>(undefined);
+  const [isAutoSaving, setIsAutoSaving] = useState(false);
+  const [autoSaveNotice, setAutoSaveNotice] = useState<string | null>(null);
+  const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
 
-  // Initial Health Check, Default Folder & Crash-Recovery Queue Check
+  const timerRef = useRef<number | undefined>(undefined);
+  const pendingFileHandleRef = useRef<BrowserFileSystemFileHandle | null>(null);
+  const directoryHandleRef = useRef<BrowserFileSystemDirectoryHandle | null>(null);
+  const finalizedQueueIdRef = useRef<string | null>(null);
+
+  const updatePendingFileHandle = (handle: BrowserFileSystemFileHandle | null) => {
+    pendingFileHandleRef.current = handle;
+    setPendingFileHandle(handle);
+  };
+
+  const updateDirectoryHandle = (handle: BrowserFileSystemDirectoryHandle | null) => {
+    directoryHandleRef.current = handle;
+    setDirectoryHandle(handle);
+  };
+
+  // Persist finished downloads to user-picked Save As / Directory Handle exactly once
+  const finalizeAndShowCompletion = useCallback(async (status: QueueStatusResponse) => {
+    setQueueStatus(status);
+    setCurrentStep(5);
+
+    if (!status.queue_id || finalizedQueueIdRef.current === status.queue_id) {
+      return;
+    }
+    finalizedQueueIdRef.current = status.queue_id;
+
+    const fileHandle = pendingFileHandleRef.current;
+    const dirHandle = directoryHandleRef.current;
+    pendingFileHandleRef.current = null;
+    setPendingFileHandle(null);
+
+    const completedItems = status.queue_items.filter(
+      (i) => i.status === 'completed' || i.status === 'skipped'
+    );
+    if (completedItems.length === 0) return;
+
+    if (fileHandle) {
+      setIsAutoSaving(true);
+      setAutoSaveError(null);
+      try {
+        await writeUrlToFileHandle(fileHandle, api.getDownloadFileUrl(completedItems[0].id));
+        setAutoSaveNotice(`Saved file directly to your chosen Save As destination: "${fileHandle.name}"`);
+      } catch (err: any) {
+        setAutoSaveError(err?.message || `Failed writing file to "${fileHandle.name}". You can retry using SAVE AS... below.`);
+      } finally {
+        setIsAutoSaving(false);
+      }
+      return;
+    }
+
+    if (dirHandle) {
+      setIsAutoSaving(true);
+      setAutoSaveError(null);
+      try {
+        let count = 0;
+        for (const item of completedItems) {
+          const name = item.filename || `${item.title}.mp4`;
+          await saveUrlToDirectoryHandle(dirHandle, name, api.getDownloadFileUrl(item.id));
+          count += 1;
+        }
+        setAutoSaveNotice(`Saved ${count} file(s) directly into your chosen folder "${dirHandle.name}".`);
+      } catch (err: any) {
+        setAutoSaveError(err?.message || `Failed writing files to "${dirHandle.name}". You can save each file individually below.`);
+      } finally {
+        setIsAutoSaving(false);
+      }
+    }
+  }, []);
+
+  // Initial Health Check & Crash-Recovery Queue Check (never auto-set downloadFolder to Downloads)
   useEffect(() => {
     const fetchStartupState = async () => {
       try {
         const h = await api.getHealth();
         setHealth(h);
-        if (h.default_download_dir) {
-          setDownloadFolder(h.default_download_dir);
-        }
         if (typeof h.free_space_mb === 'number') {
           setFreeSpaceMb(h.free_space_mb);
         }
@@ -153,18 +231,15 @@ export const App: React.FC = () => {
 
       if ((msg as any).overall_status === 'completed' || (msg as any).overall_status === 'cancelled') {
         api.getDownloadStatus().then((status) => {
-          setQueueStatus(status);
-          setCurrentStep(5);
+          finalizeAndShowCompletion(status);
         });
       }
     } else if (msg.event_type === 'download_complete') {
-      // Sync final status and jump to completion page
       api.getDownloadStatus().then((status) => {
-        setQueueStatus(status);
-        setCurrentStep(5);
+        finalizeAndShowCompletion(status);
       });
     }
-  }, []);
+  }, [finalizeAndShowCompletion]);
 
   useWebSocket(handleWebSocketMessage);
 
@@ -190,7 +265,7 @@ export const App: React.FC = () => {
             status.overall_status === 'cancelled' ||
             allItemsFinished
           ) {
-            setCurrentStep(5);
+            finalizeAndShowCompletion(status);
           }
         } catch {
           // Ignore transient errors; WebSocket remains the primary update channel.
@@ -214,7 +289,7 @@ export const App: React.FC = () => {
         clearInterval(timerRef.current);
       }
     }
-  }, [currentStep]);
+  }, [currentStep, finalizeAndShowCompletion]);
 
   // Actions
   const handleAnalyzeUrl = async (url: string) => {
@@ -223,7 +298,6 @@ export const App: React.FC = () => {
     try {
       const res = await api.analyzeUrl(url);
       setMetadata(res);
-      // Default to selecting all videos
       setSelectedIndices(res.videos.map((v) => v.index));
       setCurrentStep(2);
     } catch (err: any) {
@@ -240,8 +314,12 @@ export const App: React.FC = () => {
   const handleStartDownload = async () => {
     if (!metadata || selectedIndices.length === 0) return;
 
-    const selectedVideos = metadata.videos.filter((v) => selectedIndices.includes(v.index));
+    setStartError(null);
+    setAutoSaveNotice(null);
+    setAutoSaveError(null);
+    finalizedQueueIdRef.current = null;
 
+    const selectedVideos = metadata.videos.filter((v) => selectedIndices.includes(v.index));
     const requestVideos = selectedVideos.map((v) => {
       const filename = generateFilenamePreview(v.title, v.index, namingMode, customTemplate);
       return {
@@ -254,16 +332,50 @@ export const App: React.FC = () => {
       };
     });
 
+    const explicitServerPath = downloadFolder.trim();
+
+    // Unless user explicitly entered a custom local server path, prompt via native browser Save As / Directory Picker
+    if (!explicitServerPath) {
+      if (requestVideos.length === 1) {
+        if (!pendingFileHandleRef.current && supportsSaveFilePicker()) {
+          try {
+            const pick = await pickSaveFileHandle({
+              suggestedName: requestVideos[0].filename,
+              types: VIDEO_MP4_FILTER,
+            });
+            if (pick.cancelled || !pick.handle) {
+              // User cancelled Save As dialog -> abort without downloading anything
+              return;
+            }
+            updatePendingFileHandle(pick.handle);
+          } catch (err: any) {
+            setStartError(err?.message || 'Could not open Save As dialog.');
+            return;
+          }
+        }
+      } else if (!directoryHandleRef.current && supportsDirectoryPicker()) {
+        try {
+          const dir = await pickDirectoryWithNativeDialog();
+          if (dir.cancelled || !dir.handle) {
+            // User cancelled folder picker -> abort without downloading anything
+            return;
+          }
+          updateDirectoryHandle(dir.handle);
+        } catch (err: any) {
+          setStartError(err?.message || 'Could not open folder selection dialog.');
+          return;
+        }
+      }
+    }
+
     try {
-      setStartError(null);
       setElapsedSeconds(0);
       await api.startDownload({
         videos: requestVideos,
-        download_folder: downloadFolder,
+        download_folder: explicitServerPath || undefined,
         existing_file_policy: filePolicy,
       });
 
-      // Initialize queue state
       const initialStatus = await api.getDownloadStatus();
       setQueueStatus(initialStatus);
       setCurrentStep(4);
@@ -302,14 +414,14 @@ export const App: React.FC = () => {
       if (queueStatus.queue_id) {
         await api.cancelAll(queueStatus.queue_id);
         const updated = await api.getDownloadStatus();
-        setQueueStatus(updated);
-        setCurrentStep(5);
+        finalizeAndShowCompletion(updated);
       }
     }
   };
 
   const handleRetryFailed = async () => {
     if (queueStatus.queue_id) {
+      finalizedQueueIdRef.current = null;
       await api.retryFailed(queueStatus.queue_id);
       const updated = await api.getDownloadStatus();
       setQueueStatus(updated);
@@ -320,6 +432,11 @@ export const App: React.FC = () => {
   const handleReset = () => {
     setMetadata(null);
     setSelectedIndices([]);
+    updatePendingFileHandle(null);
+    updateDirectoryHandle(null);
+    setAutoSaveNotice(null);
+    setAutoSaveError(null);
+    finalizedQueueIdRef.current = null;
     setQueueStatus({
       queue_id: '',
       overall_status: 'idle',
@@ -410,9 +527,10 @@ export const App: React.FC = () => {
             onStartDownload={handleStartDownload}
             onBack={() => setCurrentStep(2)}
             sampleVideoTitle={metadata.videos[0]?.title || ''}
-            defaultDownloadDir={health?.default_download_dir || ''}
+            pendingFileHandle={pendingFileHandle}
+            onPendingFileHandleChange={updatePendingFileHandle}
             directoryHandle={directoryHandle}
-            onDirectoryHandleChange={setDirectoryHandle}
+            onDirectoryHandleChange={updateDirectoryHandle}
             startError={startError}
           />
         )}
@@ -435,6 +553,9 @@ export const App: React.FC = () => {
             downloadFolder={downloadFolder}
             directoryHandle={directoryHandle}
             elapsedSeconds={elapsedSeconds}
+            isAutoSaving={isAutoSaving}
+            autoSaveNotice={autoSaveNotice}
+            autoSaveError={autoSaveError}
             onRetryFailed={handleRetryFailed}
             onReset={handleReset}
           />

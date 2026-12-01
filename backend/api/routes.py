@@ -1,3 +1,4 @@
+import uuid
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import FileResponse
@@ -21,7 +22,7 @@ from ..services.filesystem_service import (
 )
 from ..downloader.queue_manager import queue_manager
 from ..models.enums import DownloadStatus, ExistingFilePolicy
-from ..config import DEFAULT_DOWNLOAD_DIR
+from ..config import DEFAULT_DOWNLOAD_DIR, TEMP_DIR
 
 router = APIRouter(prefix="/api")
 
@@ -65,13 +66,19 @@ def start_download(request: StartDownloadRequest):
             detail={"error": "NO_VIDEOS", "message": "No videos provided in download request."}
         )
 
-    # Validate destination directory (create target folder only when download actually starts)
-    val = validate_download_directory(request.download_folder, create_if_missing=True)
-    if not val["valid"]:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"error": "INVALID_DIRECTORY", "message": val["error"]}
-        )
+    # Use explicit folder if provided, otherwise stage internally without touching user's Downloads
+    if request.download_folder and request.download_folder.strip():
+        val = validate_download_directory(request.download_folder, create_if_missing=True)
+        if not val["valid"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"error": "INVALID_DIRECTORY", "message": val["error"]}
+            )
+        target_folder = val["path"]
+    else:
+        staging_dir = TEMP_DIR / "staging" / uuid.uuid4().hex[:8]
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        target_folder = str(staging_dir.resolve())
 
     try:
         policy = ExistingFilePolicy(request.existing_file_policy)
@@ -86,7 +93,7 @@ def start_download(request: StartDownloadRequest):
 
     queue_id = queue_manager.start_queue(
         items=items_data,
-        download_folder=val["path"],
+        download_folder=target_folder,
         existing_file_policy=policy
     )
 

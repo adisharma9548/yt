@@ -57,6 +57,29 @@ def test_download_start_and_status(tmp_path):
     assert "summary" in status_data
 
 
+def test_download_start_without_folder_uses_staging(tmp_path):
+    """Omitting download_folder stages internally instead of writing to user Downloads."""
+    from pathlib import Path
+    from backend.downloader.queue_manager import queue_manager
+
+    resp = client.post("/api/download/start", json={
+        "videos": [
+            {
+                "video_id": "test_v2",
+                "index": 1,
+                "quality": "360p",
+                "filename": "001 - Staged.mp4",
+                "title": "Staged Video",
+                "url": "https://youtube.com/watch?v=test_v2"
+            }
+        ],
+        "existing_file_policy": "skip"
+    })
+    assert resp.status_code == 200
+    assert Path(queue_manager.download_folder).parent.name == "staging"
+    assert "Downloads" not in Path(queue_manager.download_folder).parts
+
+
 def test_folder_validate(tmp_path):
     response = client.post("/api/folder-validate", json={"folder": str(tmp_path)})
     assert response.status_code == 200

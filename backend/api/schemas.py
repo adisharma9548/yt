@@ -43,7 +43,7 @@ class DownloadVideoItem(BaseModel):
 
 class StartDownloadRequest(BaseModel):
     videos: List[DownloadVideoItem]
-    download_folder: str
+    download_folder: Optional[str] = None
     existing_file_policy: str = "skip"  # skip, overwrite, ask
 
 

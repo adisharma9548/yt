@@ -10,7 +10,7 @@
 [![Vite](https://img.shields.io/badge/Vite-8.3-646CFF.svg?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev)
 [![yt-dlp](https://img.shields.io/badge/Engine-yt--dlp-FF0000.svg?style=for-the-badge&logo=youtube&logoColor=white)](https://github.com/yt-dlp/yt-dlp)
 [![FFmpeg](https://img.shields.io/badge/Remuxer-FFmpeg-007808.svg?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org)
-[![Tests](https://img.shields.io/badge/Tests-53%20Passed-00FF66.svg?style=for-the-badge&logo=pytest&logoColor=black)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-54%20Passed-00FF66.svg?style=for-the-badge&logo=pytest&logoColor=black)](tests/)
 
 **A local desktop web application for analyzing and batch-downloading public YouTube videos and playlists with real-time WebSocket progress, automatic quality fallbacks, lossless FFmpeg stream remuxing, and a Neo-Brutalist UI.**
 
@@ -67,10 +67,9 @@ flowchart TD
 - **Quality Fallback & AAC/MP4 Remuxing**: Requests up to 4K (`2160p`), `1440p`, `1080p`, `720p`, `480p`, or `360p` preferring `m4a`/AAC audio, and automatically falls back to the highest available stream or remuxes with FFmpeg.
 - **Cross-Platform Filename Sanitizer**: Strips invalid Windows characters (`\ / : * ? " < > |`), escapes Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`), and preserves Unicode/emoji titles.
 - **Conflict Policies**: Supports `Skip Existing`, `Overwrite`, and `Ask` (auto-numbered unique filenames).
-- **Browser-Native File & Folder Dialogs**:
+- **User-Controlled Native File Dialogs (Zero Auto-Downloads)**:
   - **Import URLs (`showOpenFilePicker` + `<input type="file">` + Drag & Drop)**: Import `.txt`, `.csv`, or `.json` link lists using your browser's native Open File dialog or drag-and-drop.
-  - **Directory Selection (`showDirectoryPicker`)**: Grant explicit browser access to a destination folder in supported Chromium browsers (with graceful fallback to the configured folder / browser download on unsupported browsers).
-  - **Save As & Report Export (`showSaveFilePicker` + Blob Fallback)**: Save downloaded MP4 videos and export execution reports (`.txt`, `.json`, `.csv`) via native Save As dialogs in Chromium or standard Blob URL `<a download>` links in Firefox/Safari.
+  - **Save As & Destination Control (`showSaveFilePicker` / `showDirectoryPicker`)**: Prompts you to choose your exact drive, folder, filename, and extension before/when saving MP4 videos or exporting execution reports (`.txt`, `.json`, `.csv`). Files are never silently dropped into your default `Downloads` folder; unsupported browsers (Firefox/Safari) display explicit instructions to enable *"Always ask you where to save files"*.
 - **Live Two-Level Progress & Queue Controls**: Real-time WebSocket + polling fallback showing per-video MB/s speed, ETA, and overall batch progress with **Pause**, **Resume**, **Skip Current**, **Cancel All**, and **Retry Failed**.
 - **Automatic Retries & Crash Recovery**: Retries failed items up to 3 times (`5s`, `15s`, `45s` backoff) and saves local queue state so interrupted downloads load safely paused and can be resumed on restart.
 - **Dark & Light Neo-Brutalist Themes**: Toggleable high-contrast theme persisted in `localStorage`.
@@ -270,7 +269,7 @@ Run the full Python test suite from the project root:
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-All 53 tests cover URL normalization/validation, selection syntax parsing, Windows filename sanitization, queue persistence & crash-recovery resume, download worker retry/conflict policies, FFmpeg format selection, safe `FileResponse` streaming, and FastAPI endpoints.
+All 54 tests cover URL normalization/validation, selection syntax parsing, Windows filename sanitization, queue persistence & crash-recovery resume, download worker retry/conflict policies, FFmpeg format selection, safe `FileResponse` streaming, and FastAPI endpoints.
 
 ---
 
