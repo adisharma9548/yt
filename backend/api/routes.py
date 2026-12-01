@@ -21,7 +21,6 @@ from ..services.filesystem_service import (
 )
 from ..downloader.queue_manager import queue_manager
 from ..models.enums import DownloadStatus, ExistingFilePolicy
-from ..utils.subprocess_runner import run_command_safe
 from ..config import DEFAULT_DOWNLOAD_DIR
 
 router = APIRouter(prefix="/api")
@@ -190,17 +189,35 @@ def download_completed_file(item_id: str):
 
 @router.post("/folder-select", response_model=FolderSelectResponse)
 def select_folder(request: FolderSelectRequest):
-    """Opens native Windows folder picker dialog via clean subprocess."""
+    """Opens native OS folder picker dialog via clean subprocess."""
+    import subprocess
     import sys
     from ..config import BASE_DIR
     pick_script = BASE_DIR / "utils" / "pick_folder.py"
 
     title = request.title or "Choose download folder"
     initial_dir = request.initial_folder if (request.initial_folder and Path(request.initial_folder).exists()) else str(DEFAULT_DOWNLOAD_DIR)
-    rc, stdout, stderr = run_command_safe(
-        [sys.executable, str(pick_script), title, initial_dir],
-        timeout_seconds=90
-    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(pick_script), title, initial_dir],
+            shell=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+        )
+        rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
+    except subprocess.TimeoutExpired:
+        raise HTTPException(
+            status_code=status.HTTP_408_REQUEST_TIMEOUT,
+            detail={
+                "error": "DIALOG_TIMEOUT",
+                "message": "System folder dialog timed out waiting for selection."
+            }
+        )
+
     selected_dir = stdout.strip()
 
     if not selected_dir:
