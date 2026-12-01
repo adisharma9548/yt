@@ -10,6 +10,16 @@ venv/
 .pytest_cache/
 *.log
 
+# Secrets, keys, certificates & local databases
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.db
+*.sqlite
+*.sqlite3
+
 # Node
 node_modules/
 frontend/node_modules/
@@ -24,8 +34,12 @@ downloads/
 tools/
 scratch/
 .system_generated/
+*.bak
+*.orig
 
-# OS
+# IDE & OS
+.vscode/
+.idea/
 Thumbs.db
 Desktop.ini
 .DS_Store

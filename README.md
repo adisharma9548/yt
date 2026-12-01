@@ -30,23 +30,21 @@
 
 ```mermaid
 flowchart TD
-    subgraph FE[Frontend: React 19 + TypeScript + Vite]
+    subgraph FE[Frontend: React + TypeScript + Vite]
         UI[5-Step Wizard UI]
-        VTable[Virtualized Playlist Table]
-        WSC[WebSocket Client]
+        WSC[Live Progress Client]
     end
 
     subgraph BE[Backend: FastAPI + Python]
-        API[REST API /api/*]
-        QM[Sequential QueueManager]
-        PT[Throttled ProgressTracker]
-        WS[WebSocket Server /ws]
+        API[REST API]
+        QM[Sequential Queue Engine]
+        WS[WebSocket Progress Stream]
     end
 
     subgraph DL[Media & Storage Pipeline]
         YTDL[yt-dlp Engine]
         FFMPEG[FFmpeg Remuxer]
-        STORAGE[(Local Disk + .temp/queue_state.json)]
+        STORAGE[(Local Storage)]
     end
 
     UI -->|1. Analyze & Enqueue| API
@@ -55,9 +53,8 @@ flowchart TD
     YTDL -->|4. Remux to MP4| FFMPEG
     FFMPEG -->|5. Save Output| STORAGE
 
-    QM -.->|Status Updates| PT
-    PT -.->|500ms Throttle| WS
-    WS -.->|Live JSON Events| WSC
+    QM -.->|Status Updates| WS
+    WS -.->|Live Events| WSC
     WSC -.->|Update UI| UI
 ```
 
@@ -70,9 +67,9 @@ flowchart TD
 - **Quality Fallback & AAC/MP4 Remuxing**: Requests up to 4K (`2160p`), `1440p`, `1080p`, `720p`, `480p`, or `360p` preferring `m4a`/AAC audio, and automatically falls back to the highest available stream or remuxes with FFmpeg.
 - **Cross-Platform Filename Sanitizer**: Strips invalid Windows characters (`\ / : * ? " < > |`), escapes Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`), and preserves Unicode/emoji titles.
 - **Conflict Policies**: Supports `Skip Existing`, `Overwrite`, and `Ask` (auto-numbered unique filenames).
-- **Destination Pickers**: Includes an interactive in-app Folder Explorer (`/api/filesystem/*`), quick-access shortcuts, manual path validation, and a native Windows folder dialog (`pick_folder.py`).
-- **Live Two-Level Progress & Queue Controls**: Real-time WebSocket (`/ws`) + polling fallback showing per-video MB/s speed, ETA, and overall batch progress with **Pause**, **Resume**, **Skip Current**, **Cancel All**, and **Retry Failed**.
-- **Automatic Retries & Crash Recovery**: Retries failed items up to 3 times (`5s`, `15s`, `45s` backoff) and persists state atomically to `.temp/queue_state.json` so interrupted queues load safely paused and can be resumed on restart.
+- **Destination Pickers**: Includes an interactive in-app Folder Explorer, quick-access shortcuts, manual path validation, and a native OS folder dialog on Windows.
+- **Live Two-Level Progress & Queue Controls**: Real-time WebSocket + polling fallback showing per-video MB/s speed, ETA, and overall batch progress with **Pause**, **Resume**, **Skip Current**, **Cancel All**, and **Retry Failed**.
+- **Automatic Retries & Crash Recovery**: Retries failed items up to 3 times (`5s`, `15s`, `45s` backoff) and saves local queue state so interrupted downloads load safely paused and can be resumed on restart.
 - **Dark & Light Neo-Brutalist Themes**: Toggleable high-contrast theme persisted in `localStorage`.
 
 ---
@@ -276,18 +273,19 @@ All 57 tests cover URL normalization/validation, selection syntax parsing, Windo
 
 ## 10. Project Directory Structure
 
+Repository layout pushed to GitHub:
+
 ```text
 yt/
 ├── api/                  # ASGI entrypoint wrapper
-├── backend/              # FastAPI API, downloader engine, services & WebSockets
+├── backend/              # FastAPI backend, downloader queue, media services & WebSockets
 ├── frontend/             # React + TypeScript + Vite web interface
-├── scripts/              # Local startup and FFmpeg setup scripts
+├── scripts/              # Local startup and FFmpeg setup helpers
 ├── tests/                # Automated pytest test suite
 ├── .dockerignore         # Docker build exclusions
-├── .env.example          # Environment variable template
-├── .gitignore            # Git exclusions (.venv, node_modules, dist, .temp, etc.)
+├── .env.example          # Environment variable template (placeholder values only)
+├── .gitignore            # Excludes .venv, node_modules, dist, .env, .temp, keys & logs
 ├── Dockerfile            # Production container image with FFmpeg
-├── flaw.md               # Architecture, execution flows & audit report
 ├── INSTALL.md            # Quick installation guide
 ├── pyproject.toml        # Python packaging & pytest configuration
 ├── README.md             # Project documentation & setup guide
@@ -301,11 +299,11 @@ yt/
 | Error / Symptom | Cause | Solution |
 |---|---|---|
 | `npm.ps1 cannot be loaded because running scripts is disabled` | Windows PowerShell execution policy blocks `.ps1` shims | Run `npm.cmd install` / `npm.cmd run dev` instead of `npm` (already updated in `scripts/run_frontend.ps1`). |
-| `FFMPEG MISSING` badge in navbar | `ffmpeg` binary not on `PATH` or in `tools/ffmpeg/` | Run `.\.venv\Scripts\python.exe scripts/setup_ffmpeg.py` or `winget install Gyan.FFmpeg`, then restart the backend. |
+| `FFMPEG MISSING` badge in navbar | `ffmpeg` binary not on `PATH` or local `tools/ffmpeg/` | Run `.\.venv\Scripts\python.exe scripts/setup_ffmpeg.py` or `winget install Gyan.FFmpeg`, then restart the backend. |
 | `No module named uvicorn` or `pytest` | Dependencies installed inside `.venv` but global `python` was invoked | Use `.\.venv\Scripts\python.exe -m ...` or `.\scripts\run_backend.ps1`. |
 | `VIDEO_UNAVAILABLE` on a video or playlist | Video/playlist is private, deleted, age-restricted, or region-locked | Verify the link opens in an incognito browser window without signing in. |
 | WebSocket disconnected / live progress not updating | Backend is not running on port `8000` or `CORS_ORIGINS` / `VITE_WS_URL` mismatch | Confirm `http://127.0.0.1:8000/api/health` returns `200 OK`; if using a custom backend URL, verify `CORS_ORIGINS` includes your frontend origin. |
-| Interrupted download after restart | Backend restarted mid-queue | Reopen the app—the UI detects the saved queue in `.temp/queue_state.json` and opens Step 4 in a paused state so you can click **Resume Queue**. |
+| Interrupted download after restart | Backend restarted mid-queue | Reopen the app—the UI restores the saved paused queue at Step 4 so you can click **Resume Queue**. |
 
 ---
 
@@ -318,4 +316,12 @@ yt/
 | `1-5, 10-15` | Multiple ranges | Items 1–5 and 10–15 |
 | `all` | Entire playlist | All extracted videos |
 
-For a deep dive into internal component interactions, resolved bugs, and architectural limitations, see [flaw.md](flaw.md).
+---
+
+## 13. Security & Usage Notice
+
+- **Trusted Local Execution**: This application is built to run locally on your own computer (`127.0.0.1:8000` / `localhost:5173`). Because it provides local folder browsing and downloads to your disk without user authentication, do not expose the backend directly to untrusted public networks.
+- **Keep Secrets Out of Git**: Never commit `.env` files, API keys, tokens, certificates, or local download artifacts. Always use `.env.example` with placeholder values for templates.
+- **Public Content Only**: Designed for public and unlisted YouTube videos without requiring Google account cookies or credentials.
+
+See [INSTALL.md](INSTALL.md) for a step-by-step Windows setup checklist.

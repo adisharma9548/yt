@@ -24,7 +24,7 @@ This guide walks you through setting up and running the YouTube Downloader on an
 3. Verify in PowerShell:
    ```powershell
    node --version
-   npm --version
+   npm.cmd --version
    ```
 
 ### C. FFmpeg (Audio/Video Remuxing Engine)
@@ -33,7 +33,7 @@ FFmpeg is required to losslessly merge separate high-definition YouTube video st
 **Automatic Setup (Recommended):**
 In PowerShell from the project root directory, run:
 ```powershell
-python scripts/setup_ffmpeg.py
+.\.venv\Scripts\python.exe scripts/setup_ffmpeg.py
 ```
 This script will detect if FFmpeg is already installed, or automatically download and configure the official portable Windows build for you.
 
@@ -119,11 +119,11 @@ The application is ready! You will see:
 
 To verify that all components, parsers, and endpoints are operating correctly:
 ```powershell
-cd C:\Users\adish\Desktop\yt
-python -m pytest tests/ -v
+cd path\to\yt
+.\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
 
-All 32 tests will run and pass, validating:
+All 57 tests will run and pass, validating:
 - YouTube domain & URL regex parsing
 - Filename sanitization & Windows reserved names (CON, AUX, NUL)
 - Selection range parser (`1-5, 10`, `all`, deduplication, out-of-range rejections)
@@ -145,12 +145,11 @@ All 32 tests will run and pass, validating:
 
 ### "Port 8000 already in use"
 - Another local process is using port 8000.
-- Change the port in PowerShell before starting:
+- Free port 8000 or start the backend on an alternate port (e.g. `8001`) and set `VITE_API_URL=http://127.0.0.1:8001` in `frontend/.env` before starting the frontend:
   ```powershell
   $env:APP_PORT=8001
-  python -m uvicorn backend.main:app --port 8001
+  .\.venv\Scripts\python.exe -m uvicorn backend.main:app --port 8001
   ```
-  *(Vite proxy or CORS will seamlessly adapt).*
 
 ### "Directory is not writable"
 - Ensure your selected download folder is on an active drive where your Windows user account has write permissions (e.g. `C:\Users\<Name>\Downloads`).
