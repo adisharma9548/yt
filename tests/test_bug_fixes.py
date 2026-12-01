@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from backend.main import app
 from backend.services.youtube_service import youtube_service
 from backend.services.ffmpeg_service import ffmpeg_service
-from backend.services.filesystem_service import create_directory, list_directory_contents
+from backend.services.filesystem_service import validate_download_directory
 from backend.downloader.queue_manager import QueueManager
 from backend.models.enums import DownloadStatus, ExistingFilePolicy
 from backend.utils.url_validator import (
@@ -155,15 +155,6 @@ def test_best_available_size_mapping():
     assert "Best Available" in res_pl["videos"][0]["quality_sizes"]
 
 
-def test_create_directory_traversal_prevention(tmp_path):
-    """Verify create_directory sanitizes folder name and blocks path traversal."""
-    res = create_directory(str(tmp_path), "../../../escaped_dir")
-    # sanitize_filename strips ../ and illegal chars, ensuring creation inside tmp_path
-    if res["success"]:
-        created_path = Path(res["path"])
-        assert created_path.resolve().is_relative_to(tmp_path.resolve())
-
-
 def test_save_state_is_atomic(tmp_path, monkeypatch):
     """save_state writes via a temp file + os.replace and leaves no .tmp file behind."""
     import json
@@ -182,22 +173,12 @@ def test_save_state_is_atomic(tmp_path, monkeypatch):
 
 
 def test_native_path_separator_matches_os():
-    """Folder explorer paths use backslashes only on Windows, so Linux/macOS paths stay valid."""
+    """Folder paths use backslashes only on Windows, so Linux/macOS paths stay valid."""
     import os
     from backend.services.filesystem_service import _native
 
     expected = "a\\b" if os.name == "nt" else "a/b"
     assert _native("a/b") == expected
-
-
-def test_list_directory_returns_usable_paths(tmp_path):
-    """The path returned by the explorer can be resolved back to the same folder."""
-    (tmp_path / "child").mkdir()
-    res = list_directory_contents(str(tmp_path))
-    assert res["success"] is True
-    assert Path(res["current_path"]).resolve() == tmp_path.resolve()
-    assert [f["name"] for f in res["folders"]] == ["child"]
-    assert Path(res["folders"][0]["path"]).resolve() == (tmp_path / "child").resolve()
 
 
 def test_schemeless_youtube_urls_accepted():

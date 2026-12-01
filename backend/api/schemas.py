@@ -75,56 +75,6 @@ class OpenFolderRequest(BaseModel):
     folder: str
 
 
-class QuickPathItem(BaseModel):
-    name: str
-    path: str
-
-
-class SystemDriveItem(BaseModel):
-    path: str
-    name: str
-    free_mb: int
-    total_mb: int
-
-
-class DirectoryFolderItem(BaseModel):
-    name: str
-    path: str
-    modified: Optional[int] = None
-
-
-class BreadcrumbItem(BaseModel):
-    name: str
-    path: str
-
-
-class DirectoryListRequest(BaseModel):
-    path: Optional[str] = None
-
-
-class DirectoryListResponse(BaseModel):
-    success: bool
-    current_path: str
-    parent_path: Optional[str] = None
-    folders: List[DirectoryFolderItem]
-    breadcrumbs: List[BreadcrumbItem]
-    free_space_mb: int
-    total_space_mb: int
-    error: Optional[str] = None
-
-
-class CreateFolderRequest(BaseModel):
-    parent_path: str
-    folder_name: str
-
-
-class CreateFolderResponse(BaseModel):
-    success: bool
-    path: Optional[str] = None
-    name: Optional[str] = None
-    error: Optional[str] = None
-
-
 class HealthResponse(BaseModel):
     status: str
     ffmpeg_installed: bool

@@ -73,44 +73,41 @@ def test_folder_validate_invalid():
     assert "detail" in data
 
 
-def test_filesystem_drives():
-    response = client.get("/api/filesystem/drives")
-    assert response.status_code == 200
-    data = response.json()
-    assert isinstance(data, list)
-    assert len(data) >= 1
-    assert "path" in data[0]
-    assert "free_mb" in data[0]
+def test_filesystem_explorer_removed():
+    """In-app filesystem browsing endpoints are removed for security and simplicity."""
+    assert client.get("/api/filesystem/drives").status_code == 404
+    assert client.get("/api/filesystem/quick-paths").status_code == 404
+    assert client.post("/api/filesystem/list", json={"path": "."}).status_code == 404
+    assert client.post("/api/filesystem/create-folder", json={"parent_path": ".", "folder_name": "x"}).status_code == 404
 
 
-def test_filesystem_quick_paths():
-    response = client.get("/api/filesystem/quick-paths")
-    assert response.status_code == 200
-    data = response.json()
-    assert isinstance(data, list)
-    names = [item["name"] for item in data]
-    assert "Downloads" in names or "Desktop" in names
+def test_download_completed_file_endpoint(tmp_path):
+    """Completed queue items can be streamed safely via /api/download/file/{item_id}."""
+    from backend.downloader.queue_manager import queue_manager
+    from backend.models.queue_item import QueueItem
+    from backend.models.enums import DownloadStatus
 
+    sample = tmp_path / "sample_video.mp4"
+    sample.write_bytes(b"mp4-binary-payload")
 
-def test_filesystem_list(tmp_path):
-    # Create subfolder in tmp_path
-    sub = tmp_path / "SubFolderA"
-    sub.mkdir()
-    response = client.post("/api/filesystem/list", json={"path": str(tmp_path)})
-    assert response.status_code == 200
-    data = response.json()
-    assert data["success"] is True
-    assert len(data["folders"]) == 1
-    assert data["folders"][0]["name"] == "SubFolderA"
-    assert len(data["breadcrumbs"]) >= 1
+    item = QueueItem(
+        id="dl_test_item",
+        playlist_index=1,
+        video_id="jNQXAC9IVRw",
+        title="Sample Video",
+        url="https://www.youtube.com/watch?v=jNQXAC9IVRw",
+        status=DownloadStatus.COMPLETED,
+        filename="sample_video.mp4",
+        download_folder=str(tmp_path),
+    )
+    queue_manager.items.append(item)
+    try:
+        resp = client.get("/api/download/file/dl_test_item")
+        assert resp.status_code == 200
+        assert resp.content == b"mp4-binary-payload"
+        assert "attachment" in resp.headers.get("content-disposition", "").lower()
 
-
-def test_filesystem_create_folder(tmp_path):
-    response = client.post("/api/filesystem/create-folder", json={
-        "parent_path": str(tmp_path),
-        "folder_name": "NewVideosDir"
-    })
-    assert response.status_code == 200
-    data = response.json()
-    assert data["success"] is True
-    assert (tmp_path / "NewVideosDir").exists()
+        missing = client.get("/api/download/file/nonexistent_id")
+        assert missing.status_code == 404
+    finally:
+        queue_manager.items = [i for i in queue_manager.items if i.id != "dl_test_item"]

@@ -1,7 +1,6 @@
-import os
 from pathlib import Path
-from typing import Dict, Any, List
 from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import FileResponse
 
 from .schemas import (
     AnalyzeRequest,
@@ -13,26 +12,15 @@ from .schemas import (
     FolderSelectResponse,
     OpenFolderRequest,
     HealthResponse,
-    QuickPathItem,
-    SystemDriveItem,
-    DirectoryListRequest,
-    DirectoryListResponse,
-    CreateFolderRequest,
-    CreateFolderResponse,
 )
 from ..services.youtube_service import youtube_service
 from ..services.ffmpeg_service import ffmpeg_service
 from ..services.filesystem_service import (
     validate_download_directory,
     open_folder_in_explorer,
-    get_system_drives,
-    get_quick_access_paths,
-    list_directory_contents,
-    create_directory,
 )
 from ..downloader.queue_manager import queue_manager
-from ..models.enums import ExistingFilePolicy
-from ..utils.logger import logger
+from ..models.enums import DownloadStatus, ExistingFilePolicy
 from ..utils.subprocess_runner import run_command_safe
 from ..config import DEFAULT_DOWNLOAD_DIR
 
@@ -170,30 +158,34 @@ def retry_failed_videos(request: QueueActionRequest):
     }
 
 
-@router.get("/filesystem/drives", response_model=List[SystemDriveItem])
-def list_drives():
-    """Returns detected system drives with disk space metrics."""
-    return get_system_drives()
+@router.get("/download/file/{item_id}")
+def download_completed_file(item_id: str):
+    """Streams a completed queue file with Content-Disposition attachment for browser Save As."""
+    target_item = next((i for i in queue_manager.items if i.id == item_id), None)
+    if not target_item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "ITEM_NOT_FOUND", "message": "Queue item not found."}
+        )
+    if target_item.status not in (DownloadStatus.COMPLETED, DownloadStatus.SKIPPED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": "FILE_NOT_READY", "message": "File is not completed yet."}
+        )
 
+    base_dir = Path(target_item.download_folder).resolve()
+    file_path = (base_dir / target_item.filename).resolve()
+    if not file_path.is_relative_to(base_dir) or not file_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "FILE_MISSING", "message": "Downloaded file could not be found on disk."}
+        )
 
-@router.get("/filesystem/quick-paths", response_model=List[QuickPathItem])
-def list_quick_paths():
-    """Returns user's common directory shortcuts (Downloads, Videos, Desktop, etc.)."""
-    return get_quick_access_paths()
-
-
-@router.post("/filesystem/list", response_model=DirectoryListResponse)
-def list_directory(request: DirectoryListRequest):
-    """Lists subdirectories and breadcrumbs for the in-app interactive file explorer."""
-    result = list_directory_contents(request.path)
-    return DirectoryListResponse(**result)
-
-
-@router.post("/filesystem/create-folder", response_model=CreateFolderResponse)
-def make_folder(request: CreateFolderRequest):
-    """Creates a new folder in the specified directory."""
-    result = create_directory(request.parent_path, request.folder_name)
-    return CreateFolderResponse(**result)
+    return FileResponse(
+        path=str(file_path),
+        media_type="video/mp4",
+        filename=target_item.filename,
+    )
 
 
 @router.post("/folder-select", response_model=FolderSelectResponse)

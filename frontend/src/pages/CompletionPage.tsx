@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, FolderOpen, RotateCcw, Plus, Copy, Check, FileText } from 'lucide-react';
+import { AlertTriangle, FolderOpen, RotateCcw, Plus, Copy, Check, FileText, Download } from 'lucide-react';
 import type { QueueStatusResponse, QueueItemState } from '../services/types';
 import { formatBytes, formatTimeRemaining } from '../services/utils';
 import { api } from '../services/api';
@@ -23,6 +23,7 @@ export const CompletionPage: React.FC<CompletionPageProps> = ({
   const [copied, setCopied] = useState(false);
   const [selectedFailedItem, setSelectedFailedItem] = useState<QueueItemState | null>(null);
   const [openFolderStatus, setOpenFolderStatus] = useState<string | null>(null);
+  const [savingItemId, setSavingItemId] = useState<string | null>(null);
 
   const summary = queueStatus.summary;
   const totalBytes = queueStatus.queue_items.reduce(
@@ -36,6 +37,53 @@ export const CompletionPage: React.FC<CompletionPageProps> = ({
       : '0.0';
 
   const failedItems = queueStatus.queue_items.filter((i) => i.status === 'failed');
+  const completedItems = queueStatus.queue_items.filter(
+    (i) => i.status === 'completed' || i.status === 'skipped'
+  );
+
+  // Progressive enhancement: File System Access API (showSaveFilePicker) with <a download> fallback
+  const handleSaveCopy = async (item: QueueItemState) => {
+    const fileUrl = api.getDownloadFileUrl(item.id);
+    const savePicker = (window as unknown as {
+      showSaveFilePicker?: (opts?: {
+        suggestedName?: string;
+        types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+      }) => Promise<{
+        createWritable: () => Promise<WritableStream>;
+      }>;
+    }).showSaveFilePicker;
+
+    if (typeof savePicker === 'function') {
+      try {
+        setSavingItemId(item.id);
+        const handle = await savePicker({
+          suggestedName: item.filename || `${item.title}.mp4`,
+          types: [{ description: 'MP4 Video', accept: { 'video/mp4': ['.mp4'] } }],
+        });
+        const response = await fetch(fileUrl);
+        if (!response.ok || !response.body) {
+          throw new Error('Failed to fetch downloaded file.');
+        }
+        const writable = await handle.createWritable();
+        await response.body.pipeTo(writable);
+        setOpenFolderStatus(`Saved copy: ${item.filename}`);
+        setTimeout(() => setOpenFolderStatus(null), 4000);
+        return;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      } finally {
+        setSavingItemId(null);
+      }
+    }
+
+    // Standard browser download fallback (routes via Content-Disposition: attachment)
+    const link = document.createElement('a');
+    link.href = fileUrl;
+    link.download = item.filename || `${item.title}.mp4`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   const handleOpenFolder = async () => {
     try {
@@ -128,6 +176,48 @@ Destination:  ${downloadFolder}
           </div>
         </div>
       </div>
+
+      {/* Saved Files (Browser Save As / Download) */}
+      {completedItems.length > 0 && (
+        <div className="bg-theme-card border-3 border-black shadow-brutal p-6 mb-8">
+          <div className="flex items-center justify-between mb-4 border-b border-theme-subtle pb-2">
+            <h4 className="font-black text-base text-theme-text uppercase flex items-center gap-2">
+              <Download className="w-4 h-4 text-[#00FF66]" />
+              <span>SAVED FILES ({completedItems.length})</span>
+            </h4>
+            <span className="text-[11px] text-theme-muted font-bold">
+              SAVE COPY VIA BROWSER DIALOG
+            </span>
+          </div>
+
+          <div className="divide-y divide-theme-subtle max-h-64 overflow-y-auto text-xs">
+            {completedItems.map((item) => (
+              <div
+                key={item.id}
+                className="py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2"
+              >
+                <div className="truncate max-w-xl">
+                  <span className="font-bold text-theme-text block truncate">
+                    #{item.playlist_index} — {item.filename || item.title}
+                  </span>
+                  <span className="text-[11px] text-theme-secondary">
+                    {formatBytes(item.progress.bytes_downloaded)} • {item.quality}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSaveCopy(item)}
+                  disabled={savingItemId === item.id}
+                  className="neo-btn neo-btn-white text-[11px] px-3 py-1.5 flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{savingItemId === item.id ? 'SAVING...' : 'SAVE AS...'}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Failed Downloads Section */}
       {failedItems.length > 0 && (

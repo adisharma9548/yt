@@ -97,47 +97,6 @@ export interface FolderSelectResponse {
   free_space_mb: number;
 }
 
-export interface QuickPathItem {
-  name: string;
-  path: string;
-}
-
-export interface SystemDriveItem {
-  path: string;
-  name: string;
-  free_mb: number;
-  total_mb: number;
-}
-
-export interface DirectoryFolderItem {
-  name: string;
-  path: string;
-  modified?: number;
-}
-
-export interface BreadcrumbItem {
-  name: string;
-  path: string;
-}
-
-export interface DirectoryListResponse {
-  success: boolean;
-  current_path: string;
-  parent_path?: string | null;
-  folders: DirectoryFolderItem[];
-  breadcrumbs: BreadcrumbItem[];
-  free_space_mb: number;
-  total_space_mb: number;
-  error?: string | null;
-}
-
-export interface CreateFolderResponse {
-  success: boolean;
-  path?: string;
-  name?: string;
-  error?: string;
-}
-
 export interface HealthResponse {
   status: string;
   ffmpeg_installed: boolean;

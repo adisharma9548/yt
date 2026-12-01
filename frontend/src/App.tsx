@@ -408,6 +408,7 @@ export const App: React.FC = () => {
             onStartDownload={handleStartDownload}
             onBack={() => setCurrentStep(2)}
             sampleVideoTitle={metadata.videos[0]?.title || ''}
+            defaultDownloadDir={health?.default_download_dir || ''}
             startError={startError}
           />
         )}
