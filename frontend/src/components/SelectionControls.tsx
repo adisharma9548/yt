@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { CheckSquare, Square, RefreshCw, SlidersHorizontal, AlertCircle } from 'lucide-react';
 import { parseSelectionClient } from '../services/utils';
 
@@ -13,19 +13,13 @@ export const SelectionControls: React.FC<SelectionControlsProps> = ({
   selectedIndices,
   onSelectionChange,
 }) => {
-  const [expression, setExpression] = useState('');
+  const [expression, setExpression] = useState(
+    selectedIndices.length === totalVideos && totalVideos > 0 ? 'all' : ''
+  );
   const [error, setError] = useState<string | null>(null);
   const [showRangeModal, setShowRangeModal] = useState(false);
   const [rangeStart, setRangeStart] = useState('1');
   const [rangeEnd, setRangeEnd] = useState(Math.min(10, totalVideos).toString());
-
-  // Sync expression when selectedIndices changes from table clicks
-  useEffect(() => {
-    if (selectedIndices.length === totalVideos && totalVideos > 0) {
-      setExpression('all');
-      setError(null);
-    }
-  }, [selectedIndices, totalVideos]);
 
   const handleApplyExpression = (val: string) => {
     setExpression(val);
@@ -59,6 +53,7 @@ export const SelectionControls: React.FC<SelectionControlsProps> = ({
     const inverted = Array.from({ length: totalVideos }, (_, i) => i + 1).filter(
       (idx) => !selectedSet.has(idx)
     );
+    setExpression(inverted.length === totalVideos && totalVideos > 0 ? 'all' : '');
     setError(null);
     onSelectionChange(inverted);
   };

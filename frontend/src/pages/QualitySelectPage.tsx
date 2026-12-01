@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   Play,
@@ -36,6 +36,7 @@ interface QualitySelectPageProps {
   onStartDownload: () => void;
   onBack: () => void;
   sampleVideoTitle: string;
+  startError?: string | null;
 }
 
 export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
@@ -56,12 +57,22 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
   onStartDownload,
   onBack,
   sampleVideoTitle,
+  startError,
 }) => {
   const [isExplorerModalOpen, setIsExplorerModalOpen] = useState(false);
   const [isBrowsingNative, setIsBrowsingNative] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [folderSuccess, setFolderSuccess] = useState<string | null>(null);
   const [quickShortcuts, setQuickShortcuts] = useState<QuickPathItem[]>([]);
+  const validateTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      if (validateTimerRef.current) {
+        clearTimeout(validateTimerRef.current);
+      }
+    };
+  }, []);
 
   // Load quick access directories on mount
   useEffect(() => {
@@ -126,19 +137,28 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
     }
   };
 
-  const handleManualPathInput = async (newPath: string) => {
+  const handleManualPathInput = (newPath: string) => {
     onFolderChange(newPath);
-    if (!newPath.trim()) return;
-    try {
-      const val = await api.validateFolder(newPath.trim());
-      if (val.exists && val.writable) {
-        setFolderError(null);
-        onFreeSpaceChange(val.free_space_mb);
-      }
-    } catch (err: any) {
-      const msg = err.response?.data?.detail?.message;
-      if (msg) setFolderError(msg);
+    if (validateTimerRef.current) {
+      clearTimeout(validateTimerRef.current);
     }
+    const trimmed = newPath.trim();
+    if (!trimmed) {
+      setFolderError('Destination folder path is required.');
+      return;
+    }
+    validateTimerRef.current = window.setTimeout(async () => {
+      try {
+        const val = await api.validateFolder(trimmed);
+        if (val.writable) {
+          setFolderError(null);
+          onFreeSpaceChange(val.free_space_mb);
+        }
+      } catch (err: any) {
+        const msg = err.response?.data?.detail?.message;
+        if (msg) setFolderError(msg);
+      }
+    }, 350);
   };
 
   const handleOpenExplorer = async () => {
@@ -150,7 +170,7 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
       } else {
         setFolderError('Could not open Windows Explorer for this path.');
       }
-    } catch (err: any) {
+    } catch {
       setFolderError('Could not open Windows Explorer for this path.');
     }
   };
@@ -366,8 +386,14 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
               className="w-full neo-input text-sm py-2.5 px-4 font-bold pr-24"
             />
             <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2 pointer-events-none">
-              <span className="text-[10px] bg-[#00FF66] text-black px-2 py-0.5 border border-black font-bold">
-                PATH SET
+              <span
+                className={`text-[10px] px-2 py-0.5 border border-black font-bold ${
+                  !downloadFolder.trim() || folderError
+                    ? 'bg-[#FF3366] text-white'
+                    : 'bg-[#00FF66] text-black'
+                }`}
+              >
+                {!downloadFolder.trim() ? 'REQUIRED' : folderError ? 'INVALID' : 'PATH SET'}
               </span>
             </div>
           </div>
@@ -410,6 +436,13 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
       />
 
       {/* 6. Start Download Action Button */}
+      {startError && (
+        <div className="mb-4 text-xs text-white bg-[#FF3366] p-3 border-3 border-black shadow-brutal font-bold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span>{startError}</span>
+        </div>
+      )}
+
       <div className="flex items-center justify-between p-6 bg-theme-card border-4 border-black shadow-brutal-lg transition-colors duration-200">
         <div>
           <div className="text-sm font-bold text-theme-text">
@@ -423,7 +456,8 @@ export const QualitySelectPage: React.FC<QualitySelectPageProps> = ({
         <button
           type="button"
           onClick={onStartDownload}
-          className="neo-btn neo-btn-green text-base px-8 py-4 shadow-brutal active:translate-x-1 active:translate-y-1"
+          disabled={selectedCount === 0 || !downloadFolder.trim() || !!folderError}
+          className="neo-btn neo-btn-green text-base px-8 py-4 shadow-brutal active:translate-x-1 active:translate-y-1 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Play className="w-5 h-5 fill-black" />
           <span>START DOWNLOAD QUEUE</span>

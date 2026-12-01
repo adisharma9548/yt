@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import platform
 import string
@@ -9,36 +10,79 @@ from ..utils.logger import logger
 from ..utils.subprocess_runner import run_command_safe
 
 
-def validate_download_directory(dir_path: str) -> Dict[str, Any]:
+_IS_WINDOWS = os.name == "nt"
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _native(path: Any) -> str:
+    """Returns a path string using the separator of the running OS.
+
+    Windows paths use backslashes; POSIX paths are returned unchanged so the
+    in-app folder explorer also works on Linux and macOS.
+    """
+    text = str(path)
+    return text.replace("/", "\\") if _IS_WINDOWS else text
+
+
+def validate_download_directory(dir_path: str, create_if_missing: bool = False) -> Dict[str, Any]:
     """
     Validates that a path is a valid, writable directory.
-    Checks free space and returns directory info.
+    When create_if_missing is False, validates against the nearest existing ancestor
+    without creating partial directories on disk.
     """
-    if not dir_path or not isinstance(dir_path, str):
+    if not dir_path or not isinstance(dir_path, str) or not dir_path.strip():
         return {
             "valid": False,
             "error": "Directory path cannot be empty",
             "path": None,
+            "exists": False,
+            "free_space_mb": 0
+        }
+
+    # A Windows drive path (e.g. Z:\\folder) can never be valid on Linux/macOS.
+    if not _IS_WINDOWS and _WIN_DRIVE_RE.match(dir_path.strip()):
+        return {
+            "valid": False,
+            "error": f"Windows drive path is not valid on this system: {dir_path}",
+            "path": dir_path,
+            "exists": False,
             "free_space_mb": 0
         }
 
     try:
-        resolved = Path(dir_path).resolve()
+        resolved = Path(dir_path.strip()).resolve()
+        already_exists = resolved.exists()
 
-        # If it doesn't exist, try to check if parent is writable and can create
-        if not resolved.exists():
+        if already_exists:
+            if not resolved.is_dir():
+                return {
+                    "valid": False,
+                    "error": f"Path is not a directory: {resolved}",
+                    "path": _native(resolved),
+                    "exists": True,
+                    "free_space_mb": 0
+                }
+            probe_dir = resolved
+        elif create_if_missing:
             resolved.mkdir(parents=True, exist_ok=True)
+            already_exists = True
+            probe_dir = resolved
+        else:
+            # Walk up to nearest existing parent so typing in UI never creates folders
+            probe_dir = resolved.parent
+            while not probe_dir.exists() and probe_dir != probe_dir.parent:
+                probe_dir = probe_dir.parent
+            if not probe_dir.exists() or not probe_dir.is_dir():
+                return {
+                    "valid": False,
+                    "error": f"Drive or parent directory does not exist: {resolved}",
+                    "path": _native(resolved),
+                    "exists": False,
+                    "free_space_mb": 0
+                }
 
-        if not resolved.is_dir():
-            return {
-                "valid": False,
-                "error": f"Path is not a directory: {resolved}",
-                "path": str(resolved),
-                "free_space_mb": 0
-            }
-
-        # Check write permissions by touching a temp file
-        test_file = resolved / ".write_test_tmp"
+        # Check write permissions by touching a temp file in the target/ancestor directory
+        test_file = probe_dir / ".write_test_tmp"
         try:
             test_file.write_text("test")
             test_file.unlink()
@@ -46,18 +90,20 @@ def validate_download_directory(dir_path: str) -> Dict[str, Any]:
             return {
                 "valid": False,
                 "error": f"Directory is not writable: {str(e)}",
-                "path": str(resolved),
+                "path": _native(resolved),
+                "exists": already_exists,
                 "free_space_mb": 0
             }
 
         # Get free disk space
-        total, used, free = shutil.disk_usage(resolved)
+        total, used, free = shutil.disk_usage(probe_dir)
         free_mb = int(free / (1024 * 1024))
 
         return {
             "valid": True,
             "error": None,
-            "path": str(resolved),
+            "path": _native(resolved),
+            "exists": already_exists,
             "free_space_mb": free_mb,
             "total_space_mb": int(total / (1024 * 1024))
         }
@@ -67,6 +113,7 @@ def validate_download_directory(dir_path: str) -> Dict[str, Any]:
             "valid": False,
             "error": f"Invalid directory path: {str(e)}",
             "path": dir_path,
+            "exists": False,
             "free_space_mb": 0
         }
 
@@ -126,7 +173,7 @@ def get_quick_access_paths() -> List[Dict[str, str]]:
         if p.exists():
             quick.append({
                 "name": name,
-                "path": str(p.resolve()).replace("/", "\\")
+                "path": _native(p.resolve())
             })
     return quick
 
@@ -157,7 +204,7 @@ def list_directory_contents(dir_path: Optional[str] = None) -> Dict[str, Any]:
                         stat = entry.stat()
                         folders.append({
                             "name": entry.name,
-                            "path": str(Path(entry.path).resolve()).replace("/", "\\"),
+                            "path": _native(Path(entry.path).resolve()),
                             "modified": int(stat.st_mtime),
                         })
                 except (PermissionError, OSError):
@@ -167,8 +214,8 @@ def list_directory_contents(dir_path: Optional[str] = None) -> Dict[str, Any]:
         return {
             "success": False,
             "error": "Permission denied accessing this directory.",
-            "current_path": str(resolved).replace("/", "\\"),
-            "parent_path": str(resolved.parent).replace("/", "\\") if resolved.parent != resolved else None,
+            "current_path": _native(resolved),
+            "parent_path": _native(resolved.parent) if resolved.parent != resolved else None,
             "folders": [],
             "breadcrumbs": [],
             "free_space_mb": 0,
@@ -190,16 +237,16 @@ def list_directory_contents(dir_path: Optional[str] = None) -> Dict[str, Any]:
     breadcrumbs = []
     if parts:
         accum = Path(parts[0])
-        breadcrumbs.append({"name": str(parts[0]).rstrip("\\"), "path": str(accum).replace("/", "\\")})
+        breadcrumbs.append({"name": str(parts[0]).rstrip("\\/") or str(parts[0]), "path": _native(accum)})
         for part in parts[1:]:
             accum = accum / part
-            breadcrumbs.append({"name": part, "path": str(accum).replace("/", "\\")})
+            breadcrumbs.append({"name": part, "path": _native(accum)})
 
-    parent_path = str(resolved.parent).replace("/", "\\") if resolved.parent != resolved else None
+    parent_path = _native(resolved.parent) if resolved.parent != resolved else None
 
     return {
         "success": True,
-        "current_path": str(resolved).replace("/", "\\"),
+        "current_path": _native(resolved),
         "parent_path": parent_path,
         "folders": folders,
         "breadcrumbs": breadcrumbs,
@@ -232,7 +279,7 @@ def create_directory(parent_path: str, new_name: str) -> Dict[str, Any]:
         target.mkdir(parents=True, exist_ok=True)
         return {
             "success": True,
-            "path": str(target).replace("/", "\\"),
+            "path": _native(target),
             "name": clean_name
         }
     except Exception as e:
@@ -252,7 +299,7 @@ def open_folder_in_explorer(folder_path: str) -> bool:
         if not path.exists():
             path.mkdir(parents=True, exist_ok=True)
 
-        norm_path = str(path).replace("/", "\\")
+        norm_path = _native(path)
 
         if platform.system() == "Windows":
             # Launch explorer.exe directly via subprocess to guarantee foreground window

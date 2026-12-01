@@ -18,9 +18,10 @@ frontend/dist/
 dist-ssr/
 *.local
 
-# Temporary download files
+# Temporary download files & local portable tools
 .temp/
 downloads/
+tools/
 scratch/
 .system_generated/
 

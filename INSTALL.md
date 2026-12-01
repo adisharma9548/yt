@@ -42,22 +42,23 @@ This script will detect if FFmpeg is already installed, or automatically downloa
 ## 2. Project Installation
 
 ### Step 1: Open PowerShell in Project Root
-Navigate to the project directory:
+Navigate to the cloned project directory:
 ```powershell
-cd C:\Users\adish\Desktop\yt
+cd path\to\yt
 ```
 
-### Step 2: Install Python Dependencies
+### Step 2: Create a Virtual Environment & Install Python Dependencies
 ```powershell
-pip install -r requirements.txt
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 *Dependencies installed: `fastapi`, `uvicorn[standard]`, `yt-dlp`, `pydantic`, `websockets`, `python-multipart`, `httpx`, `pytest`.*
 
 ### Step 3: Install Frontend Dependencies
 ```powershell
 cd frontend
-npm install
-npm run build
+npm.cmd install
+npm.cmd run build
 cd ..
 ```
 
@@ -85,14 +86,14 @@ cd ..
 
 **Terminal 1 — Backend:**
 ```powershell
-cd C:\Users\adish\Desktop\yt
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+cd path\to\yt
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 **Terminal 2 — Frontend:**
 ```powershell
-cd C:\Users\adish\Desktop\yt\frontend
-npm run dev
+cd path\to\yt\frontend
+npm.cmd run dev
 ```
 
 ---

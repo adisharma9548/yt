@@ -1,18 +1,34 @@
+import os
 import shutil
 from pathlib import Path
 from typing import Dict, Any, Optional
 from ..utils.logger import logger
 from ..utils.subprocess_runner import run_command_safe
+from ..config import PROJECT_ROOT
+
+
+def _discover_ffmpeg() -> Optional[str]:
+    """Finds ffmpeg on PATH or in local portable tools/ffmpeg directory."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    tools_dir = PROJECT_ROOT / "tools" / "ffmpeg"
+    if tools_dir.exists():
+        exe_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+        for candidate in tools_dir.glob(f"**/bin/{exe_name}"):
+            if candidate.is_file():
+                return str(candidate)
+    return None
 
 
 class FFmpegService:
     def __init__(self, custom_path: Optional[str] = None):
-        self.ffmpeg_path = custom_path or shutil.which("ffmpeg")
+        self.ffmpeg_path = custom_path or _discover_ffmpeg()
 
     def is_available(self) -> bool:
         """Checks if ffmpeg binary exists and runs."""
         if not self.ffmpeg_path:
-            self.ffmpeg_path = shutil.which("ffmpeg")
+            self.ffmpeg_path = _discover_ffmpeg()
         if not self.ffmpeg_path:
             return False
 

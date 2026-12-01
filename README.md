@@ -1,331 +1,363 @@
 <div align="center">
 
-# ⚡ YT RIPPER PRO // DESKTOP WEB APPLICATION
-### Production-Grade YouTube Video & Playlist Downloader for Windows
+# YT RIPPER PRO
 
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![React](https://img.shields.io/badge/React-19.0-61DAFB.svg?style=for-the-badge&logo=react&logoColor=black)](https://react.dev)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6.svg?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
-[![Vite](https://img.shields.io/badge/Vite-6.0-646CFF.svg?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev)
-[![TailwindCSS](https://img.shields.io/badge/Tailwind-3.4-38B2AC.svg?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com)
+### Local Windows & Cross-Platform YouTube Video & Playlist Downloader
+
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![React](https://img.shields.io/badge/React-19.2-61DAFB.svg?style=for-the-badge&logo=react&logoColor=black)](https://react.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6.svg?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Vite](https://img.shields.io/badge/Vite-8.3-646CFF.svg?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev)
 [![yt-dlp](https://img.shields.io/badge/Engine-yt--dlp-FF0000.svg?style=for-the-badge&logo=youtube&logoColor=white)](https://github.com/yt-dlp/yt-dlp)
 [![FFmpeg](https://img.shields.io/badge/Remuxer-FFmpeg-007808.svg?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org)
-[![Tests](https://img.shields.io/badge/Tests-42%20Passed-00FF66.svg?style=for-the-badge&logo=pytest&logoColor=black)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-57%20Passed-00FF66.svg?style=for-the-badge&logo=pytest&logoColor=black)](tests/)
 
-<br />
+**A local desktop web application for analyzing and batch-downloading public YouTube videos and playlists with real-time WebSocket progress, automatic quality fallbacks, lossless FFmpeg stream remuxing, and a Neo-Brutalist UI.**
 
-**A high-impact local Windows web application engineered for downloading public YouTube videos and playlists with real-time WebSocket progress, smart quality fallbacks, lossless FFmpeg stream remuxing, and a tactile Neo-Brutalist editorial UI.**
-
-[Quick Start](#-quick-start) • [Architecture](#-architecture) • [Features](#-key-features) • [Selection Syntax](#-selection-syntax-cheat-sheet) • [API Reference](#-interactive-api-reference) • [Troubleshooting](#-troubleshooting--faq)
+[Features](#-main-features) • [Tech Stack](#-technologies-used) • [Installation](#-step-by-step-installation-guide) • [Running the App](#-starting-the-application) • [Production Build](#-development--production-builds) • [Troubleshooting](#-common-errors--troubleshooting)
 
 </div>
 
 ---
 
-## 🖥️ Application UI Preview
+## 1. Project Overview
 
+**YT Ripper Pro** pairs a Python **FastAPI** backend (`yt-dlp` + **FFmpeg**) with a **React + TypeScript** 5-step wizard interface:
+
+```text
+[ 1. Input URL ] ──> [ 2. Select Videos ] ──> [ 3. Quality & Folder ] ──> [ 4. Live Queue ] ──> [ 5. Report ]
 ```
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│  [YT] YT RIPPER PRO // FASTAPI + REACT 19           ● SYSTEM READY (FFmpeg 2025) [☼/☾] │
-├────────────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                        │
-│   RAW EXTRACTION ENGINE                                                                │
-│   DOWNLOAD PUBLIC YOUTUBE CONTENT                                                      │
-│                                                                                        │
-│   ┌───────────────────────────────────────────────────────────────────────┬────────┐   │
-│   │ https://www.youtube.com/playlist?list=PLrAXtmErZgOdP_8GztsuKi9nvOGQof  │ ANALYZE│   │
-│   └───────────────────────────────────────────────────────────────────────┴────────┘   │
-│                                                                                        │
-│   [✔] PLAYLIST AUTO-PARSING     [✔] UP TO 4K / 1080P FHD     [✔] FFMPEG AAC REMUXING   │
-└────────────────────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## ⚡ Architecture
 
 ```mermaid
 flowchart TD
-    subgraph FE[Frontend: React 19 + TypeScript]
-        UI[Neo-Brutalist Wizard UI]
-        VTable[Virtualized Video Table]
+    subgraph FE[Frontend: React 19 + TypeScript + Vite]
+        UI[5-Step Wizard UI]
+        VTable[Virtualized Playlist Table]
         WSC[WebSocket Client]
     end
 
     subgraph BE[Backend: FastAPI + Python]
-        API[REST API Endpoints]
-        QM[Sequential Queue Manager]
-        PT[Throttled Progress Tracker]
-        WS[WebSocket Broadcast Server]
+        API[REST API /api/*]
+        QM[Sequential QueueManager]
+        PT[Throttled ProgressTracker]
+        WS[WebSocket Server /ws]
     end
 
-    subgraph DL[Download & Media Pipeline]
+    subgraph DL[Media & Storage Pipeline]
         YTDL[yt-dlp Engine]
         FFMPEG[FFmpeg Remuxer]
-        STORAGE[(Local Disk Storage)]
+        STORAGE[(Local Disk + .temp/queue_state.json)]
     end
 
-    UI -->|1. Submit URL & Config| API
-    API -->|2. Enqueue Items| QM
-    QM -->|3. Extract & Download Streams| YTDL
-    YTDL -->|4. Lossless AAC Remux| FFMPEG
-    FFMPEG -->|5. Save Output File| STORAGE
+    UI -->|1. Analyze & Enqueue| API
+    API -->|2. Queue Items| QM
+    QM -->|3. Download Streams| YTDL
+    YTDL -->|4. Remux to MP4| FFMPEG
+    FFMPEG -->|5. Save Output| STORAGE
 
     QM -.->|Status Updates| PT
-    PT -.->|Throttle 500ms| WS
-    WS -.->|Push Notifications| WSC
-    WSC -.->|Update Progress State| UI
+    PT -.->|500ms Throttle| WS
+    WS -.->|Live JSON Events| WSC
+    WSC -.->|Update UI| UI
 ```
 
 ---
 
-## 🚀 Key Features
+## 2. Main Features
 
-- **Direct Python yt-dlp Integration**: No fragile CLI subprocess scraping; direct programmatic access to video and playlist streams, metadata extraction, and real-time progress callbacks.
-- **Neo-Brutalist Editorial Aesthetic**: High-contrast black, white, and electric green (`#00FF66`), tactile chunky buttons, 3px-4px hard offset shadows (`shadow-brutal`), and responsive light/dark themes.
-- **Virtualized High-Performance Playlist Table**: Uses `@tanstack/react-virtual` to smoothly render 500+ playlist entries at 60fps with zero DOM lag.
-- **Windows Path & Reserved Name Sanitizer**: Automatically cleans `:`, `?`, `"`, `<`, `>`, `|`, `*` and Windows device names (`CON`, `PRN`, `AUX`, `NUL`) to guarantee zero file-creation errors.
-- **Quality Fallback Guarantee**: If requested resolution (e.g. 1080p) is unavailable, automatically downloads the next highest available stream without throwing fatal errors.
-- **Lossless Stream Merging & Remuxing**: Combines separate DASH video and audio streams using FFmpeg (`-c:v copy -c:a aac -strict -2`) into standard `.mp4` containers.
-- **Two-Level Live Progress**:
-  - **Level 1 (Current Video)**: Percent, speed in MB/s, ETA, and bytes downloaded.
-  - **Level 2 (Queue Overview)**: Completed vs total count, elapsed time, and total remaining time.
-- **Interactive Queue Controls**: Pause, resume, skip current video, cancel all, and retry only failed items without re-downloading existing files.
-- **Crash Recovery & State Persistence**: Queue state persists to `.temp/queue_state.json` so you never lose your progress across restarts.
-- **Native Windows Folder Selection**: Opens the native Windows File Explorer dialog directly from the browser UI to select any folder or drive.
+- **Single Videos, Shorts, Live VODs & Playlists**: Supports `youtube.com/watch?v=...`, `youtu.be/...`, `youtube.com/shorts/...`, `youtube.com/live/...`, `music.youtube.com`, and public playlists (with or without `https://`).
+- **Virtualized Playlist Table & Range Syntax**: Renders large playlists smoothly via `@tanstack/react-virtual` and supports flexible selection expressions (`1, 4, 8-12`, `1-10`, `all`).
+- **Quality Fallback & AAC/MP4 Remuxing**: Requests up to 4K (`2160p`), `1440p`, `1080p`, `720p`, `480p`, or `360p` preferring `m4a`/AAC audio, and automatically falls back to the highest available stream or remuxes with FFmpeg.
+- **Cross-Platform Filename Sanitizer**: Strips invalid Windows characters (`\ / : * ? " < > |`), escapes Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`), and preserves Unicode/emoji titles.
+- **Conflict Policies**: Supports `Skip Existing`, `Overwrite`, and `Ask` (auto-numbered unique filenames).
+- **Destination Pickers**: Includes an interactive in-app Folder Explorer (`/api/filesystem/*`), quick-access shortcuts, manual path validation, and a native Windows folder dialog (`pick_folder.py`).
+- **Live Two-Level Progress & Queue Controls**: Real-time WebSocket (`/ws`) + polling fallback showing per-video MB/s speed, ETA, and overall batch progress with **Pause**, **Resume**, **Skip Current**, **Cancel All**, and **Retry Failed**.
+- **Automatic Retries & Crash Recovery**: Retries failed items up to 3 times (`5s`, `15s`, `45s` backoff) and persists state atomically to `.temp/queue_state.json` so interrupted queues load safely paused and can be resumed on restart.
+- **Dark & Light Neo-Brutalist Themes**: Toggleable high-contrast theme persisted in `localStorage`.
 
 ---
 
-## 🏁 Quick Start
+## 3. Technologies Used
 
-### 1. Prerequisites
-- **Python 3.11+** installed and added to `PATH`
-- **Node.js 18+** & `npm`
-- **FFmpeg** (automatically detected or set up via included helper)
+| Layer | Technologies |
+|---|---|
+| **Backend** | Python 3.11+, FastAPI, Uvicorn, Pydantic v2, `yt-dlp`, WebSockets, `httpx` |
+| **Media Processing** | FFmpeg & FFprobe |
+| **Frontend** | React 19, TypeScript 6, Vite 8, Tailwind CSS 3, Axios, Lucide React, `@tanstack/react-virtual` |
+| **Testing & Linting** | `pytest`, `oxlint`, `tsc` |
+| **Deployment** | Docker (`Dockerfile`), Vite production build (`dist/`) |
 
-### 2. Install Dependencies
+---
+
+## 4. Prerequisites & Required Software
+
+Before installing, make sure you have:
+
+1. **Python 3.11 or newer** — [python.org/downloads](https://www.python.org/downloads/) (check **"Add python.exe to PATH"** on Windows).
+2. **Node.js 18+ and npm** — [nodejs.org](https://nodejs.org/).
+3. **Git** — [git-scm.com](https://git-scm.com/).
+4. **FFmpeg** — Either installed globally (`winget install Gyan.FFmpeg` on Windows, `brew install ffmpeg` on macOS, `sudo apt install ffmpeg` on Ubuntu/Debian) **or** downloaded automatically using the included `scripts/setup_ffmpeg.py` helper.
+
+Verify prerequisites in a terminal:
 
 ```powershell
-# In project root:
-pip install -r requirements.txt
+python --version
+node --version
+git --version
+ffmpeg -version
+```
 
-# In frontend folder:
+---
+
+## 5. Step-by-Step Installation Guide
+
+### Step 1: Clone the Repository
+
+Open PowerShell (Windows) or Terminal (macOS/Linux) and run:
+
+```powershell
+git clone https://github.com/adisharma9548/yt.git
+cd yt
+```
+
+### Step 2: Set Up Python Virtual Environment & Backend Dependencies
+
+Create an isolated virtual environment in the **project root** (`yt/`) and install all Python packages:
+
+```powershell
+python -m venv .venv
+```
+
+**On Windows PowerShell:**
+```powershell
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+**On macOS / Linux:**
+```bash
+./.venv/bin/python -m pip install --upgrade pip
+./.venv/bin/python -m pip install -r requirements.txt
+```
+
+### Step 3: Verify or Install FFmpeg (Windows Helper)
+
+If `ffmpeg -version` did not work earlier, run the automated helper from the project root:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/setup_ffmpeg.py
+```
+
+This downloads portable FFmpeg into `tools/ffmpeg/`, which the backend automatically detects even without modifying your system `PATH`.
+
+### Step 4: Install Frontend Dependencies
+
+Navigate into the `frontend/` directory and install Node packages:
+
+```powershell
 cd frontend
-npm install
-npm run build
+npm.cmd install
 cd ..
 ```
 
-### 3. Launch Application
+*(On macOS/Linux or Command Prompt, use `npm install`. On Windows PowerShell, `npm.cmd` avoids script execution policy errors on `npm.ps1`.)*
 
-<details open>
-<summary><b>Option A: One-Click PowerShell Launchers (Recommended)</b></summary>
+---
 
-Open two PowerShell windows:
-- **Terminal 1 (Backend)**:
+## 6. Environment Variable & Database Configuration
+
+### Environment Variables
+
+For **local development**, no `.env` file is required—defaults work out of the box (`127.0.0.1:8000` backend, `localhost:5173` frontend proxy).
+
+If you want to customize host/port, CORS origins, or production API URLs:
+
+1. Copy the root template to `.env` (for backend settings):
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+2. Copy the frontend template if building for a remote backend:
+   ```powershell
+   Copy-Item frontend\.env.example frontend\.env
+   ```
+
+Available variables (see [.env.example](.env.example) and [frontend/.env.example](frontend/.env.example)):
+
+| Variable | Side | Default / Example | Purpose |
+|---|---|---|---|
+| `APP_HOST` | Backend | `127.0.0.1` (`0.0.0.0` in Docker) | Bind interface for Uvicorn |
+| `APP_PORT` | Backend | `8000` | Port for FastAPI server |
+| `CORS_ORIGINS` | Backend | `http://localhost:5173,...` | Comma-separated allowed frontend origins |
+| `VITE_API_URL` | Frontend | *(unset locally)* / `https://your-backend.example.com` | Backend REST base URL for production builds |
+| `VITE_WS_URL` | Frontend | *(auto-derived from `VITE_API_URL`)* | Optional explicit `ws://` or `wss://` endpoint |
+
+Never commit `.env` files or real credentials to Git.
+
+### Database Setup
+
+**No database server or migration is required.** Queue metadata and crash-recovery state are stored locally in `.temp/queue_state.json` using atomic file replacement (`os.replace`).
+
+---
+
+## 7. Starting the Application
+
+You need **two terminals** running simultaneously (one for the backend, one for the frontend).
+
+### Option A: PowerShell Launchers (Windows)
+
+- **Terminal 1 (from project root `yt/`):**
   ```powershell
   .\scripts\run_backend.ps1
   ```
-- **Terminal 2 (Frontend)**:
+- **Terminal 2 (from project root `yt/`):**
   ```powershell
   .\scripts\run_frontend.ps1
   ```
-</details>
 
-<details>
-<summary><b>Option B: Manual Commands</b></summary>
+### Option B: Manual Commands (All Platforms)
 
-- **Terminal 1 (Backend)**:
+- **Terminal 1 — Backend (run from project root `yt/`):**
   ```powershell
-  python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+  .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
   ```
-- **Terminal 2 (Frontend)**:
+  *(macOS/Linux: `./.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload`)*
+
+- **Terminal 2 — Frontend (run from `yt/frontend/`):**
   ```powershell
   cd frontend
-  npm run dev
+  npm.cmd run dev
   ```
-</details>
 
-### 4. Open in Browser
-Visit **`http://localhost:5173`** to access the web application.
+### Open the Web App
 
----
-
-## 📖 5-Step Guided Workflow
-
-```
-[ Step 1: Input URL ] ──> [ Step 2: Select Videos ] ──> [ Step 3: Configure ] ──> [ Step 4: Download ] ──> [ Step 5: Report ]
-```
-
-<details>
-<summary><b>Step 1 — Input & URL Validation</b></summary>
-
-Paste any public YouTube URL:
-- Single videos: `https://www.youtube.com/watch?v=dQw4w9WgXcQ`
-- Playlists: `https://www.youtube.com/playlist?list=PLrAXtmErZgOdP_8GztsuKi9nvOGQofMR4`
-- Shorts: `https://youtube.com/shorts/dQw4w9WgXcQ`
-- Livestreams & VODs: `https://www.youtube.com/live/dQw4w9WgXcQ`
-- YouTube Music: `https://music.youtube.com/watch?v=...`
-</details>
-
-<details>
-<summary><b>Step 2 — Playlist Selection & Virtualized Table</b></summary>
-
-- Filter, select individual rows with checkboxes, or use the syntax box.
-- View real-time estimated size badges per video based on selected resolution.
-</details>
-
-<details>
-<summary><b>Step 3 — Quality & Destination Configuration</b></summary>
-
-- **Target Resolution**: Best Available, 4K (2160p), 2K (1440p), 1080p, 720p, 480p, 360p.
-- **Naming Template**:
-  - `001 - Title.mp4` (Playlist index prefix)
-  - `Title.mp4` (Title only)
-  - `001.mp4` (Index only)
-  - `Custom Template` (`%(playlist_index)03d - %(title)s.%(ext)s`)
-- **Conflict Policy**: Skip Existing (recommended) or Overwrite Files.
-- **Destination Folder**: Click **Browse Windows Folder** to open the native explorer dialog.
-</details>
-
-<details>
-<summary><b>Step 4 — Two-Level Real-Time Download Monitoring</b></summary>
-
-- Live MB/s speed graphs and countdown ETA.
-- Interactive controls: **Pause Queue**, **Resume Queue**, **Skip / Cancel Current**, **Cancel All**.
-</details>
-
-<details>
-<summary><b>Step 5 — Execution Summary & Reporting</b></summary>
-
-- Summary matrix showing total downloaded, skipped, and failed count.
-- **Copy Report** button for Markdown/Plaintext export.
-- **Open Download Folder** to jump directly to Windows Explorer.
-- **Retry Failed** to retry only incomplete items.
-</details>
+- **Web UI**: [http://localhost:5173](http://localhost:5173)
+- **Backend Swagger Docs**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
 ---
 
-## ⌨️ Selection Syntax Cheat Sheet
+## 8. Development & Production Builds
 
-The selection input box supports intuitive, flexible notation:
+### Frontend Production Build & Checks
+
+Run from `frontend/`:
+
+```powershell
+npm.cmd run lint
+npm.cmd run build
+```
+
+This runs TypeScript type-checking (`tsc -b`) and outputs optimized static assets to `frontend/dist/`. You can preview the production bundle locally with `npm.cmd run preview`.
+
+### Backend Docker Container (Production)
+
+A production `Dockerfile` (with Python 3.11 and FFmpeg included) is provided in the project root:
+
+```bash
+docker build -t yt-ripper-pro .
+docker run -p 8000:8000 -e CORS_ORIGINS="https://your-frontend.example.com" yt-ripper-pro
+```
+
+> [!NOTE]
+> `api/index.py` exposes `backend.main:app` for ASGI entrypoint compatibility, but full video downloading, FFmpeg remuxing, background worker threads, and WebSockets require a persistent host (local machine or Docker container), not stateless serverless functions.
+
+---
+
+## 9. Running Tests
+
+Run the full Python test suite from the project root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+All 57 tests cover URL normalization/validation, selection syntax parsing, Windows filename sanitization, queue persistence & crash-recovery resume, download worker retry/conflict policies, FFmpeg format selection, filesystem explorer safety, and FastAPI endpoints.
+
+---
+
+## 10. Project Directory Structure
+
+```text
+yt/
+├── api/
+│   └── index.py                     # ASGI entrypoint wrapper
+├── backend/
+│   ├── api/
+│   │   ├── routes.py                # REST endpoints (/api/*)
+│   │   └── schemas.py               # Pydantic request/response models
+│   ├── downloader/
+│   │   ├── download_worker.py       # yt-dlp execution, retries, conflict policies
+│   │   ├── progress_tracker.py      # 500ms throttled progress emitter
+│   │   └── queue_manager.py         # Sequential worker thread & atomic state recovery
+│   ├── models/
+│   │   ├── enums.py                 # DownloadStatus, ExistingFilePolicy, NamingMode
+│   │   └── queue_item.py            # QueueItem & DownloadProgress dataclasses
+│   ├── services/
+│   │   ├── ffmpeg_service.py        # FFmpeg detection, merging, MP4 remuxing
+│   │   ├── filesystem_service.py    # Validation, explorer listing, OS file manager
+│   │   └── youtube_service.py       # yt-dlp metadata analysis & format selectors
+│   ├── utils/
+│   │   ├── filename_sanitizer.py    # Windows-safe filename & unique path helpers
+│   │   ├── logger.py                # Logging setup
+│   │   ├── open_folder_dialog.ps1   # Topmost Windows Forms folder picker
+│   │   ├── pick_folder.py           # PowerShell + Tkinter native folder picker
+│   │   ├── selection_parser.py      # 1-based range & index parser
+│   │   ├── subprocess_runner.py     # Safe shell=False subprocess wrapper
+│   │   └── url_validator.py         # YouTube URL normalization & ID extraction
+│   ├── websocket/
+│   │   └── connection_manager.py    # Thread-safe WebSocket broadcast manager
+│   ├── config.py                    # Paths, CORS, retry & server config
+│   ├── main.py                      # FastAPI app, lifespan, /ws endpoint
+│   └── requirements.txt             # Backend dependency mirror
+├── frontend/
+│   ├── public/                      # Favicon assets
+│   ├── src/
+│   │   ├── components/              # Navbar, SelectionControls, VideoTable, FolderExplorerModal, etc.
+│   │   ├── hooks/useWebSocket.ts    # Reconnecting WebSocket hook
+│   │   ├── pages/                   # 5 wizard step pages
+│   │   ├── services/                # Axios API client, TS interfaces, client utils
+│   │   ├── App.tsx                  # Wizard state & WebSocket/polling sync
+│   │   ├── index.css                # Tailwind & Neo-Brutalist theme variables
+│   │   └── main.tsx                 # React entry point
+│   ├── .env.example                 # Frontend env template
+│   ├── .oxlintrc.json               # Oxlint config
+│   ├── package.json                 # Frontend dependencies & scripts
+│   └── vite.config.ts               # Dev server + /api & /ws proxy
+├── scripts/
+│   ├── run_backend.ps1              # Windows backend launcher
+│   ├── run_frontend.ps1             # Windows frontend launcher
+│   └── setup_ffmpeg.py              # Portable Windows FFmpeg downloader
+├── tests/                           # Pytest test suite (57 tests)
+├── .env.example                     # Root env template
+├── .gitignore                       # Git exclusions
+├── Dockerfile                       # Container image with FFmpeg
+├── flaw.md                          # Architecture, flows & audit report
+├── INSTALL.md                       # Quick Windows install checklist
+├── pyproject.toml                   # Python packaging & pytest config
+└── requirements.txt                 # Python dependencies
+```
+
+---
+
+## 11. Common Errors & Troubleshooting
+
+| Error / Symptom | Cause | Solution |
+|---|---|---|
+| `npm.ps1 cannot be loaded because running scripts is disabled` | Windows PowerShell execution policy blocks `.ps1` shims | Run `npm.cmd install` / `npm.cmd run dev` instead of `npm` (already updated in `scripts/run_frontend.ps1`). |
+| `FFMPEG MISSING` badge in navbar | `ffmpeg` binary not on `PATH` or in `tools/ffmpeg/` | Run `.\.venv\Scripts\python.exe scripts/setup_ffmpeg.py` or `winget install Gyan.FFmpeg`, then restart the backend. |
+| `No module named uvicorn` or `pytest` | Dependencies installed inside `.venv` but global `python` was invoked | Use `.\.venv\Scripts\python.exe -m ...` or `.\scripts\run_backend.ps1`. |
+| `VIDEO_UNAVAILABLE` on a video or playlist | Video/playlist is private, deleted, age-restricted, or region-locked | Verify the link opens in an incognito browser window without signing in. |
+| WebSocket disconnected / live progress not updating | Backend is not running on port `8000` or `CORS_ORIGINS` / `VITE_WS_URL` mismatch | Confirm `http://127.0.0.1:8000/api/health` returns `200 OK`; if using a custom backend URL, verify `CORS_ORIGINS` includes your frontend origin. |
+| Interrupted download after restart | Backend restarted mid-queue | Reopen the app—the UI detects the saved queue in `.temp/queue_state.json` and opens Step 4 in a paused state so you can click **Resume Queue**. |
+
+---
+
+## 12. Selection Syntax Quick Reference
 
 | Expression | Meaning | Example Result |
 |---|---|---|
-| `1, 4, 7` | Specific individual videos | Downloads items 1, 4, and 7 |
-| `1-10` | Continuous index range | Downloads items 1 through 10 |
-| `1-5, 10-15` | Multiple disjoint ranges | Downloads 1 to 5 and 10 to 15 |
-| `1, 4, 8-12, 20` | Mixed individual items & ranges | Downloads 1, 4, 8, 9, 10, 11, 12, 20 |
-| `all` | All videos in the playlist | Selects every video in playlist |
+| `1, 4, 7` | Individual 1-based indices | Items 1, 4, and 7 |
+| `1-10` | Continuous range | Items 1 through 10 |
+| `1-5, 10-15` | Multiple ranges | Items 1–5 and 10–15 |
+| `all` | Entire playlist | All extracted videos |
 
-> [!TIP]
-> Indexing is 1-based to match YouTube's playlist display. The parser automatically validates bounds, deduplicates indices, and reports human-readable errors for out-of-range bounds.
-
----
-
-## 📡 Interactive API Reference
-
-The backend provides complete OpenAPI Swagger documentation at **`http://127.0.0.1:8000/docs`**.
-
-<details>
-<summary><b>Core API Endpoints Breakdown</b></summary>
-
-### System & Diagnostics
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/health` | System status, FFmpeg check, version, and default download directory. |
-
-### Analysis
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/analyze` | Extracts video metadata, available resolutions, and estimated sizes. |
-
-### Download & Queue Control
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/download/start` | Initializes sequential download queue. |
-| `GET` | `/api/download/status` | Current video progress, queue state, and summary. |
-| `POST` | `/api/download/pause` | Pauses active download loop. |
-| `POST` | `/api/download/resume` | Resumes paused download loop. |
-| `POST` | `/api/download/cancel` | Skips currently downloading video. |
-| `POST` | `/api/download/cancel-all` | Cancels all remaining queue items. |
-| `POST` | `/api/download/retry-failed` | Re-enqueues only failed items. |
-
-### Windows Shell Integration
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/folder-select` | Opens native Windows folder browser dialog. |
-| `POST` | `/api/folder-validate` | Validates manual folder path and checks free disk space. |
-| `POST` | `/api/folder-open` | Opens target directory in Windows File Explorer. |
-
-### Real-Time Streaming
-| Protocol | Endpoint | Description |
-|---|---|---|
-| `WebSocket` | `/ws` | Throttled JSON progress streaming broadcast (500ms intervals). |
-
-</details>
-
----
-
-## 🧪 Test Suite
-
-Run the complete test suite covering all services, parsers, and API routes:
-
-```powershell
-python -m pytest tests/ -v
-```
-
-<details>
-<summary><b>Test Coverage Details (42 Tests)</b></summary>
-
-- `test_bug_fixes.py`: Single video URLs, `/live/` extraction, short playlist IDs, Windows filename sanitization, crash recovery, contiguous indices, size mapping.
-- `test_selection_parser.py`: Selection syntax, ranges, deduplication, invalid syntax.
-- `test_filename_sanitizer.py`: Windows reserved device names (CON, AUX, NUL), illegal characters, unicode.
-- `test_url_validator.py`: Domain validation, video ID extraction, playlist ID regex.
-- `test_queue_manager.py`: Queue transitions, pause/resume, persistence to disk.
-- `test_download_worker.py`: Quality fallback selectors, existing file skip policies.
-- `test_api_endpoints.py`: `/api/health`, `/api/analyze`, `/api/download/start`, `/api/download/status`, `/api/folder-validate`.
-</details>
-
----
-
-## ❓ Troubleshooting & FAQ
-
-<details>
-<summary><b>Q: FFmpeg is not detected. How do I install it?</b></summary>
-
-Run the included automated helper script:
-```powershell
-python scripts/setup_ffmpeg.py
-```
-Or install via `winget`:
-```powershell
-winget install Gyan.FFmpeg
-```
-</details>
-
-<details>
-<summary><b>Q: Can I download age-restricted or private videos?</b></summary>
-
-Currently, the application processes public and unlisted YouTube videos without requiring personal credentials or Google account cookies.
-</details>
-
-<details>
-<summary><b>Q: What happens if my chosen quality (e.g. 1080p) is not available?</b></summary>
-
-The engine employs an automatic fallback strategy: it selects the highest available stream below your target resolution (e.g. 720p or 480p) and cleanly merges it with standard AAC audio.
-</details>
-
-<details>
-<summary><b>Q: What happens if my computer reboots mid-download?</b></summary>
-
-Queue state is persisted to `.temp/queue_state.json`. When you restart the application, the queue automatically loads in a safe **paused** state. Just hit **Resume** to continue.
-</details>
-
----
-
-<div align="center">
-
-**YT RIPPER PRO** // BUILT FOR SPEED, STABILITY & PRECISION ON WINDOWS
-
-</div>
+For a deep dive into internal component interactions, resolved bugs, and architectural limitations, see [flaw.md](flaw.md).

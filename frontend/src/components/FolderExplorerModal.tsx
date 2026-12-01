@@ -106,9 +106,11 @@ export const FolderExplorerModal: React.FC<FolderExplorerModalProps> = ({
 
   // Initial load when modal opens
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    const timer = window.setTimeout(() => {
       navigateTo(initialPath || undefined);
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [isOpen, initialPath, navigateTo]);
 
   // Handle folder double click to enter

@@ -82,11 +82,12 @@ export const App: React.FC = () => {
   });
 
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [startError, setStartError] = useState<string | null>(null);
   const timerRef = useRef<number | undefined>(undefined);
 
-  // Initial Health Check & Default Folder
+  // Initial Health Check, Default Folder & Crash-Recovery Queue Check
   useEffect(() => {
-    const fetchHealth = async () => {
+    const fetchStartupState = async () => {
       try {
         const h = await api.getHealth();
         setHealth(h);
@@ -99,8 +100,24 @@ export const App: React.FC = () => {
       } catch (err) {
         console.error('Backend health check error:', err);
       }
+
+      try {
+        const status = await api.getDownloadStatus();
+        const hasPending = status.queue_items?.some(
+          (i) => i.status === 'waiting' || i.status === 'downloading'
+        );
+        if (
+          status.overall_status === 'downloading' ||
+          (status.overall_status === 'paused' && hasPending)
+        ) {
+          setQueueStatus(status);
+          setCurrentStep(4);
+        }
+      } catch {
+        // Ignore if queue status endpoint is unavailable on startup
+      }
     };
-    fetchHealth();
+    fetchStartupState();
   }, []);
 
   // Real-time WebSocket Progress Listener
@@ -236,6 +253,7 @@ export const App: React.FC = () => {
     });
 
     try {
+      setStartError(null);
       setElapsedSeconds(0);
       await api.startDownload({
         videos: requestVideos,
@@ -249,7 +267,7 @@ export const App: React.FC = () => {
       setCurrentStep(4);
     } catch (err: any) {
       const msg = err.response?.data?.detail?.message || 'Failed to start download queue.';
-      alert(msg);
+      setStartError(msg);
     }
   };
 
@@ -390,6 +408,7 @@ export const App: React.FC = () => {
             onStartDownload={handleStartDownload}
             onBack={() => setCurrentStep(2)}
             sampleVideoTitle={metadata.videos[0]?.title || ''}
+            startError={startError}
           />
         )}
 

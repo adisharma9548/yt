@@ -1,4 +1,5 @@
 import json
+import os
 import time
 import threading
 from pathlib import Path
@@ -94,9 +95,12 @@ class QueueManager:
             self.items = []
             self.download_folder = download_folder
             self.existing_file_policy = existing_file_policy
+            # Create fresh per-run synchronization events so any lingering previous worker
+            # thread stays isolated to its own cancelled events.
+            self.pause_event = threading.Event()
             self.pause_event.set()
-            self.cancel_current_event.clear()
-            self.cancel_all_event.clear()
+            self.cancel_current_event = threading.Event()
+            self.cancel_all_event = threading.Event()
             self.overall_status = "downloading"
             self.start_time = time.time()
             self.end_time = 0.0
@@ -108,11 +112,31 @@ class QueueManager:
 
             self.save_state()
 
-            # Start worker thread
-            self.worker_thread = threading.Thread(target=self._process_queue_loop, daemon=True)
-            self.worker_thread.start()
+            # Start worker thread bound to this queue_id and its dedicated events
+            self._spawn_worker(
+                self.queue_id,
+                list(self.items),
+                self.pause_event,
+                self.cancel_current_event,
+                self.cancel_all_event,
+            )
 
             return self.queue_id
+
+    def _spawn_worker(
+        self,
+        run_queue_id: str,
+        items_snapshot: List[QueueItem],
+        pause_ev: threading.Event,
+        cancel_current_ev: threading.Event,
+        cancel_all_ev: threading.Event,
+    ):
+        self.worker_thread = threading.Thread(
+            target=self._process_queue_loop,
+            args=(run_queue_id, items_snapshot, pause_ev, cancel_current_ev, cancel_all_ev),
+            daemon=True,
+        )
+        self.worker_thread.start()
 
     def pause(self) -> bool:
         """Pauses the download queue."""
@@ -126,11 +150,29 @@ class QueueManager:
             return False
 
     def resume(self) -> bool:
-        """Resumes a paused download queue."""
+        """Resumes a paused download queue, restarting worker thread after crash recovery."""
         with self._lock:
             if self.overall_status == "paused":
                 self.pause_event.set()
-                self.overall_status = "downloading"
+                has_waiting = any(i.status == DownloadStatus.WAITING for i in self.items)
+                if not self.worker_thread or not self.worker_thread.is_alive():
+                    if has_waiting:
+                        self.overall_status = "downloading"
+                        self.start_time = self.start_time or time.time()
+                        self.end_time = 0.0
+                        self.cancel_current_event = threading.Event()
+                        self.cancel_all_event = threading.Event()
+                        self._spawn_worker(
+                            self.queue_id,
+                            list(self.items),
+                            self.pause_event,
+                            self.cancel_current_event,
+                            self.cancel_all_event,
+                        )
+                    else:
+                        self.overall_status = "completed" if self.items else "downloading"
+                else:
+                    self.overall_status = "downloading"
                 self.save_state()
                 logger.info("Download queue resumed.")
                 return True
@@ -209,41 +251,64 @@ class QueueManager:
                 item.error_details = None
 
             self.overall_status = "downloading"
+            self.pause_event = threading.Event()
             self.pause_event.set()
-            self.cancel_current_event.clear()
-            self.cancel_all_event.clear()
+            self.cancel_current_event = threading.Event()
+            self.cancel_all_event = threading.Event()
             self.save_state()
 
             # Start worker loop again
-            self.worker_thread = threading.Thread(target=self._process_queue_loop, daemon=True)
-            self.worker_thread.start()
+            self._spawn_worker(
+                self.queue_id,
+                list(self.items),
+                self.pause_event,
+                self.cancel_current_event,
+                self.cancel_all_event,
+            )
 
             return self.queue_id
 
-    def _process_queue_loop(self):
+    def _process_queue_loop(
+        self,
+        run_queue_id: Optional[str] = None,
+        items_snapshot: Optional[List[QueueItem]] = None,
+        pause_ev: Optional[threading.Event] = None,
+        cancel_current_ev: Optional[threading.Event] = None,
+        cancel_all_ev: Optional[threading.Event] = None,
+    ):
         """Worker loop processing each item in the queue sequentially."""
-        logger.info(f"Starting queue loop for queue: {self.queue_id}")
+        run_qid = run_queue_id or self.queue_id
+        items_to_run = items_snapshot if items_snapshot is not None else list(self.items)
+        p_ev = pause_ev or self.pause_event
+        cc_ev = cancel_current_ev or self.cancel_current_event
+        ca_ev = cancel_all_ev or self.cancel_all_event
+
+        logger.info(f"Starting queue loop for queue: {run_qid}")
         try:
-            for idx, item in enumerate(self.items):
-                if self.cancel_all_event.is_set():
+            for idx, item in enumerate(items_to_run):
+                if ca_ev.is_set():
                     break
 
                 if item.status != DownloadStatus.WAITING:
                     continue
 
-                self.current_index = idx + 1
+                with self._lock:
+                    if self.queue_id != run_qid:
+                        break
+                    self.current_index = idx + 1
+
                 # Clear any stale skip request before starting this video
-                self.cancel_current_event.clear()
+                cc_ev.clear()
                 # Respect pause between videos
-                while not self.pause_event.is_set() and not self.cancel_all_event.is_set():
+                while not p_ev.is_set() and not ca_ev.is_set():
                     time.sleep(0.3)
-                if self.cancel_all_event.is_set():
+                if ca_ev.is_set():
                     break
 
                 worker = DownloadWorker(
                     progress_tracker=self.progress_tracker,
-                    pause_event=self.pause_event,
-                    cancel_event=self.cancel_current_event
+                    pause_event=p_ev,
+                    cancel_event=cc_ev
                 )
 
                 # Process single video
@@ -259,19 +324,24 @@ class QueueManager:
                     item.error = str(e)
                     self._on_item_status_updated(item)
 
-                self.save_state()
+                with self._lock:
+                    if self.queue_id == run_qid:
+                        self.save_state()
         finally:
-            # Wrap up queue processing
+            # Wrap up queue processing only if this worker still owns the active queue
+            should_emit = False
             with self._lock:
-                self.end_time = time.time()
-                if self.cancel_all_event.is_set():
-                    self.overall_status = "cancelled"
-                else:
-                    self.overall_status = "completed"
+                if self.queue_id == run_qid:
+                    self.end_time = time.time()
+                    if ca_ev.is_set():
+                        self.overall_status = "cancelled"
+                    else:
+                        self.overall_status = "completed"
+                    self.save_state()
+                    should_emit = True
 
-                self.save_state()
-
-            self._emit_completion_event()
+            if should_emit:
+                self._emit_completion_event()
 
     def _on_item_status_updated(self, item: QueueItem):
         """Callback when an item changes status."""
@@ -377,8 +447,14 @@ class QueueManager:
                 "existing_file_policy": self.existing_file_policy.value if isinstance(self.existing_file_policy, ExistingFilePolicy) else self.existing_file_policy,
                 "items": [item.to_dict() for item in self.items],
             }
-            with open(QUEUE_STATE_FILE, "w", encoding="utf-8") as f:
+            # Write to a temporary file first, then atomically replace the real file,
+            # so a crash in the middle of a write can never leave a corrupt state file.
+            tmp_file = QUEUE_STATE_FILE.with_name(QUEUE_STATE_FILE.name + ".tmp")
+            with open(tmp_file, "w", encoding="utf-8") as f:
                 json.dump(state, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_file, QUEUE_STATE_FILE)
         except Exception as e:
             logger.error(f"Failed to persist queue state: {e}")
 

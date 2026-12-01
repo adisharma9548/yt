@@ -12,7 +12,7 @@ from ..services.ffmpeg_service import ffmpeg_service
 from ..services.filesystem_service import validate_download_directory
 from ..downloader.progress_tracker import ProgressTracker
 from ..utils.logger import logger
-from ..utils.filename_sanitizer import sanitize_filename, generate_filename
+from ..utils.filename_sanitizer import sanitize_filename, generate_filename, get_unique_filepath
 from ..config import RETRY_BACKOFF_SECONDS, FFMPEG_PATH
 
 
@@ -73,6 +73,10 @@ class DownloadWorker:
                     final_file_path.unlink(missing_ok=True)
                 except Exception as e:
                     logger.warning(f"Could not remove existing file prior to overwrite: {e}")
+            elif existing_file_policy == ExistingFilePolicy.ASK:
+                final_file_path = get_unique_filepath(final_file_path)
+                item.filename = final_file_path.name
+                logger.info(f"Existing file preserved; saving as unique name: {final_file_path.name}")
 
         # 2. Attempt download with retries
         item.status = DownloadStatus.DOWNLOADING

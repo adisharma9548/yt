@@ -96,10 +96,19 @@ export function parseSelectionClient(input: string, maxVideos: number): { indice
   return { indices: Array.from(selectedSet).sort((a, b) => a - b) };
 }
 
+function stripControlChars(input: string): string {
+  return Array.from(input)
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      return code >= 0x20 && code !== 0x7f;
+    })
+    .join('');
+}
+
 export function sanitizeFilenameClient(name: string): string {
   if (!name) return 'video';
   // Strip Windows invalid characters \ / : * ? " < > | and control chars
-  let cleaned = name.replace(/[\\/:*?"<>|]/g, ' ').replace(/[\x00-\x1f\x7f]/g, '');
+  let cleaned = stripControlChars(name.replace(/[\\/:*?"<>|]/g, ' '));
   cleaned = cleaned.replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '');
   return cleaned || 'video';
 }

@@ -69,9 +69,9 @@ export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void
         const hostWithoutProto = cleanApi.replace(/^https?:\/\//, '');
         wsUrl = `${wsProto}${hostWithoutProto}/ws`;
       } else {
+        // Use current origin host so Vite dev proxy (/ws) and production reverse-proxies both work on any port
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const host = window.location.port === '5173' ? '127.0.0.1:8000' : window.location.host;
-        wsUrl = `${protocol}//${host}/ws`;
+        wsUrl = `${protocol}//${window.location.host}/ws`;
       }
 
       const ws = new WebSocket(wsUrl);
@@ -103,7 +103,7 @@ export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void
         ws.close();
       };
     } catch {
-      setIsConnected(false);
+      // Connection setup error; socket remains disconnected
     }
   }, []);
 
@@ -113,9 +113,14 @@ export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void
 
   useEffect(() => {
     unmountedRef.current = false;
-    connect();
+    const initTimer = window.setTimeout(() => {
+      if (!unmountedRef.current) {
+        connect();
+      }
+    }, 0);
     return () => {
       unmountedRef.current = true;
+      clearTimeout(initTimer);
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
       }

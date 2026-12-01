@@ -62,17 +62,6 @@ def calculate_estimated_size_mb(
 
 
 class YouTubeService:
-    def __init__(self):
-        # Base options for info extraction (fast and safe)
-        self.ydl_base_opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "extract_flat": False,
-            "skip_download": True,
-            "ignoreerrors": True,
-            "no_check_certificates": True,
-        }
-
     def analyze_url(self, url: str) -> Dict[str, Any]:
         """
         Analyzes a YouTube video or playlist URL.
@@ -86,6 +75,8 @@ class YouTubeService:
                 "message": parsed["error"]
             }
 
+        target_url = parsed.get("normalized_url") or url.strip()
+
         ydl_opts = {
             "quiet": True,
             "no_warnings": True,
@@ -96,8 +87,8 @@ class YouTubeService:
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                logger.info(f"Extracting metadata for: {url}")
-                info = ydl.extract_info(url, download=False)
+                logger.info(f"Extracting metadata for: {target_url}")
+                info = ydl.extract_info(target_url, download=False)
                 if not info:
                     return {
                         "success": False,
@@ -105,12 +96,14 @@ class YouTubeService:
                         "message": "Video or playlist not found or is private."
                     }
 
-            # Handle playlist vs single video
-            is_playlist = "entries" in info and bool(info["entries"])
-            if is_playlist:
-                return self._process_playlist(info, url)
-            else:
-                return self._process_single_video(info, url)
+            # Materialize generator/iterator entries before branching so empty playlists don't pass bool()
+            if "entries" in info:
+                entries_list = list(info.get("entries") or [])
+                info["entries"] = entries_list
+                if entries_list or info.get("_type") in ("playlist", "multi_video"):
+                    return self._process_playlist(info, target_url)
+
+            return self._process_single_video(info, target_url)
 
         except yt_dlp.utils.DownloadError as e:
             err_msg = str(e)
@@ -175,6 +168,13 @@ class YouTubeService:
         standard_qualities = ["2160p", "1440p", "1080p", "720p", "480p", "360p"]
 
         valid_entries = [e for e in entries if e]
+        if not valid_entries:
+            return {
+                "success": False,
+                "error": "VIDEO_UNAVAILABLE",
+                "message": "Playlist is empty or all videos are private/unavailable."
+            }
+
         for idx, entry in enumerate(valid_entries, start=1):
             video_id = entry.get("id", "")
             title = entry.get("title", f"Video {idx}")
@@ -292,10 +292,15 @@ class YouTubeService:
 
         height = int(height_str)
         # Format selector:
-        # 1. bestvideo <= requested height + best audio
-        # 2. best combined format <= requested height
-        # 3. fallback to absolute best available
-        return f"bestvideo[height<={height}]+bestaudio/best[height<={height}]/best"
+        # 1. bestvideo <= requested height + best m4a audio (AAC-in-MP4 compatibility)
+        # 2. bestvideo <= requested height + best audio
+        # 3. best combined format <= requested height
+        # 4. fallback to absolute best available
+        return (
+            f"bestvideo[height<={height}]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={height}]+bestaudio/"
+            f"best[height<={height}]/best"
+        )
 
 
 youtube_service = YouTubeService()

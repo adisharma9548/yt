@@ -23,7 +23,12 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
   elapsedSeconds,
 }) => {
   // Overall percentage based on completed items + fractional progress of current item
-  const isComplete = overallStatus === 'completed' || (totalVideos > 0 && (summary.completed + summary.skipped + summary.failed) >= totalVideos);
+  const cancelledCount = summary.cancelled ?? 0;
+  const isComplete =
+    overallStatus === 'completed' ||
+    overallStatus === 'cancelled' ||
+    (totalVideos > 0 &&
+      summary.completed + summary.skipped + summary.failed + cancelledCount >= totalVideos);
   const completedCount = isComplete ? totalVideos : (summary.completed + summary.skipped);
   const currentFraction = (currentProgress.percentage || 0) / 100;
   const overallPercentage = isComplete
@@ -63,7 +68,15 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
         {/* Video Title */}
         <h4 className="font-mono font-black text-xl text-theme-text mb-4 truncate flex items-center gap-2" title={currentTitle}>
           <Film className="w-5 h-5 text-black bg-[#00FF66] p-0.5 border border-black flex-shrink-0" />
-          <span className="truncate">{isComplete ? 'All downloads finalized successfully.' : (currentTitle || 'Preparing download stream...')}</span>
+          <span className="truncate">
+            {isComplete
+              ? overallStatus === 'cancelled'
+                ? 'Download batch cancelled.'
+                : summary.failed > 0
+                ? `Batch finished with ${summary.failed} failed item(s).`
+                : 'All downloads finalized successfully.'
+              : currentTitle || 'Preparing download stream...'}
+          </span>
         </h4>
 
         {/* Progress Track */}

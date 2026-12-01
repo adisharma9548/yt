@@ -18,13 +18,27 @@ VIDEO_ID_REGEX = re.compile(r"^[a-zA-Z0-9_-]{11}$")
 PLAYLIST_ID_REGEX = re.compile(r"^[a-zA-Z0-9_-]{2,}$")
 
 
+def normalize_youtube_url(url: str) -> str:
+    """Prepends https:// to schemeless youtube.com / youtu.be URLs to match client validation."""
+    if not url or not isinstance(url, str):
+        return ""
+    trimmed = url.strip()
+    if not trimmed:
+        return ""
+    if "://" not in trimmed:
+        host_part = trimmed.split("/", 1)[0].split("?", 1)[0].lower()
+        if host_part in YOUTUBE_DOMAINS:
+            return f"https://{trimmed}"
+    return trimmed
+
+
 def is_youtube_url(url: str) -> bool:
     """Verifies that the URL belongs to an approved YouTube domain."""
-    if not url or not isinstance(url, str):
+    normalized = normalize_youtube_url(url)
+    if not normalized:
         return False
-    url = url.strip()
     try:
-        parsed = urlparse(url)
+        parsed = urlparse(normalized)
         if not parsed.scheme or parsed.scheme not in ("http", "https"):
             return False
         hostname = (parsed.hostname or "").lower()
@@ -35,10 +49,11 @@ def is_youtube_url(url: str) -> bool:
 
 def extract_video_id(url: str) -> Optional[str]:
     """Extracts YouTube video ID from various URL formats."""
-    if not is_youtube_url(url):
+    normalized = normalize_youtube_url(url)
+    if not is_youtube_url(normalized):
         return None
     try:
-        parsed = urlparse(url.strip())
+        parsed = urlparse(normalized)
         hostname = (parsed.hostname or "").lower()
         path = parsed.path
 
@@ -81,10 +96,11 @@ def extract_video_id(url: str) -> Optional[str]:
 
 def extract_playlist_id(url: str) -> Optional[str]:
     """Extracts playlist ID from query parameters or path."""
-    if not is_youtube_url(url):
+    normalized = normalize_youtube_url(url)
+    if not is_youtube_url(normalized):
         return None
     try:
-        parsed = urlparse(url.strip())
+        parsed = urlparse(normalized)
         qs = parse_qs(parsed.query)
         if "list" in qs and qs["list"]:
             pid = qs["list"][0]
@@ -99,29 +115,31 @@ def parse_youtube_url(url: str) -> Dict[str, Any]:
     """
     Parses and categorizes YouTube URL.
     Returns dictionary with valid, url_type ('video', 'playlist', 'video_with_playlist'),
-    video_id, playlist_id, error.
+    video_id, playlist_id, normalized_url, error.
     """
-    url = (url or "").strip()
-    if not url:
+    normalized = normalize_youtube_url(url or "")
+    if not normalized:
         return {
             "valid": False,
             "error": "URL cannot be empty",
             "type": None,
             "video_id": None,
-            "playlist_id": None
+            "playlist_id": None,
+            "normalized_url": None,
         }
 
-    if not is_youtube_url(url):
+    if not is_youtube_url(normalized):
         return {
             "valid": False,
             "error": "URL does not appear to be a valid YouTube link (must be youtube.com or youtu.be)",
             "type": None,
             "video_id": None,
-            "playlist_id": None
+            "playlist_id": None,
+            "normalized_url": None,
         }
 
-    v_id = extract_video_id(url)
-    p_id = extract_playlist_id(url)
+    v_id = extract_video_id(normalized)
+    p_id = extract_playlist_id(normalized)
 
     if p_id and v_id:
         url_type = "video_with_playlist"
@@ -135,7 +153,8 @@ def parse_youtube_url(url: str) -> Dict[str, Any]:
             "error": "Could not identify a valid video or playlist in the provided YouTube URL",
             "type": None,
             "video_id": None,
-            "playlist_id": None
+            "playlist_id": None,
+            "normalized_url": None,
         }
 
     return {
@@ -144,4 +163,5 @@ def parse_youtube_url(url: str) -> Dict[str, Any]:
         "type": url_type,
         "video_id": v_id,
         "playlist_id": p_id,
+        "normalized_url": normalized,
     }

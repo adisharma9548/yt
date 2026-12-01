@@ -29,8 +29,8 @@ class ProgressTracker:
         else:
             item.progress.percentage = 0.0
 
-        if speed_bytes:
-            item.progress.speed_mbps = round(speed_bytes / (1024 * 1024), 2)
+        if speed_bytes is not None:
+            item.progress.speed_mbps = round(max(0.0, float(speed_bytes)) / (1024 * 1024), 2)
         if eta_seconds is not None:
             item.progress.eta_seconds = max(0, int(eta_seconds))
 

@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from backend.main import app
 from backend.services.youtube_service import youtube_service
 from backend.services.ffmpeg_service import ffmpeg_service
-from backend.services.filesystem_service import create_directory
+from backend.services.filesystem_service import create_directory, list_directory_contents
 from backend.downloader.queue_manager import QueueManager
 from backend.models.enums import DownloadStatus, ExistingFilePolicy
 from backend.utils.url_validator import (
@@ -162,3 +162,156 @@ def test_create_directory_traversal_prevention(tmp_path):
     if res["success"]:
         created_path = Path(res["path"])
         assert created_path.resolve().is_relative_to(tmp_path.resolve())
+
+
+def test_save_state_is_atomic(tmp_path, monkeypatch):
+    """save_state writes via a temp file + os.replace and leaves no .tmp file behind."""
+    import json
+    import sys
+    import backend.downloader.queue_manager  # noqa: F401  (ensures module is loaded)
+    qm = sys.modules["backend.downloader.queue_manager"]
+
+    state_file = tmp_path / "queue_state.json"
+    monkeypatch.setattr(qm, "QUEUE_STATE_FILE", state_file)
+    qm.queue_manager.save_state()
+
+    assert state_file.exists()
+    assert not (tmp_path / "queue_state.json.tmp").exists()
+    data = json.loads(state_file.read_text(encoding="utf-8"))
+    assert "queue_id" in data and "items" in data
+
+
+def test_native_path_separator_matches_os():
+    """Folder explorer paths use backslashes only on Windows, so Linux/macOS paths stay valid."""
+    import os
+    from backend.services.filesystem_service import _native
+
+    expected = "a\\b" if os.name == "nt" else "a/b"
+    assert _native("a/b") == expected
+
+
+def test_list_directory_returns_usable_paths(tmp_path):
+    """The path returned by the explorer can be resolved back to the same folder."""
+    (tmp_path / "child").mkdir()
+    res = list_directory_contents(str(tmp_path))
+    assert res["success"] is True
+    assert Path(res["current_path"]).resolve() == tmp_path.resolve()
+    assert [f["name"] for f in res["folders"]] == ["child"]
+    assert Path(res["folders"][0]["path"]).resolve() == (tmp_path / "child").resolve()
+
+
+def test_schemeless_youtube_urls_accepted():
+    """Schemeless youtube.com and youtu.be URLs are normalized consistently with frontend validation."""
+    from backend.utils.url_validator import is_youtube_url
+
+    assert is_youtube_url("youtube.com/watch?v=jNQXAC9IVRw") is True
+    assert is_youtube_url("www.youtube.com/playlist?list=PLey1_WZ1RUqg") is True
+    assert is_youtube_url("youtu.be/jNQXAC9IVRw") is True
+    assert is_youtube_url("ftp://youtube.com/watch?v=jNQXAC9IVRw") is False
+    parsed = parse_youtube_url("youtube.com/watch?v=jNQXAC9IVRw")
+    assert parsed["valid"] is True
+    assert parsed["normalized_url"] == "https://youtube.com/watch?v=jNQXAC9IVRw"
+
+
+def test_empty_playlist_returns_error():
+    """Playlists with only deleted/private (None) entries return VIDEO_UNAVAILABLE instead of 0 videos."""
+    raw_playlist = {
+        "id": "PL_EMPTY",
+        "title": "Empty Playlist",
+        "entries": [None, None],
+    }
+    res = youtube_service._process_playlist(raw_playlist, "https://www.youtube.com/playlist?list=PL_EMPTY")
+    assert res["success"] is False
+    assert res["error"] == "VIDEO_UNAVAILABLE"
+
+
+def test_validate_folder_does_not_create_partial_dirs(tmp_path):
+    """Validating a non-existent folder without create_if_missing must not create directories on disk."""
+    from backend.services.filesystem_service import validate_download_directory
+
+    candidate = tmp_path / "partial_a" / "partial_b"
+    res = validate_download_directory(str(candidate), create_if_missing=False)
+    assert res["valid"] is True
+    assert res["exists"] is False
+    assert not candidate.exists()
+    assert not (tmp_path / "partial_a").exists()
+
+    # Whitespace-only paths must be rejected
+    blank = validate_download_directory("   ")
+    assert blank["valid"] is False
+
+
+def test_resume_after_crash_recovery_starts_worker(tmp_path, monkeypatch):
+    """QueueManager.resume() spawns a worker thread when recovering a paused queue with waiting items."""
+    import sys
+    import time
+    import backend.downloader.queue_manager  # noqa: F401
+    qm_mod = sys.modules["backend.downloader.queue_manager"]
+    monkeypatch.setattr(qm_mod, "QUEUE_STATE_FILE", tmp_path / "recover_state.json")
+
+    qm = QueueManager()
+    qm.items = []
+    qm.overall_status = "paused"
+    qm.pause_event.clear()
+    qm.add_item({
+        "video_id": "jNQXAC9IVRw",
+        "title": "Me at the zoo",
+        "filename": "Me at the zoo.mp4",
+        "download_folder": str(tmp_path),
+    })
+
+    # Pre-create file so worker completes immediately via SKIP without network access
+    (tmp_path / "Me at the zoo.mp4").write_bytes(b"mock mp4 data")
+    qm.existing_file_policy = ExistingFilePolicy.SKIP
+
+    assert qm.resume() is True
+    assert qm.worker_thread is not None
+    qm.worker_thread.join(timeout=3.0)
+    assert qm.overall_status == "completed"
+    assert qm.items[0].status == DownloadStatus.SKIPPED
+
+
+def test_existing_file_policy_ask_uses_unique_filename(tmp_path, monkeypatch):
+    """ExistingFilePolicy.ASK preserves existing file and downloads to a uniquely numbered filename."""
+    from backend.downloader.download_worker import DownloadWorker
+    from backend.downloader.progress_tracker import ProgressTracker
+    from backend.models.queue_item import QueueItem
+
+    existing = tmp_path / "001 - Demo.mp4"
+    existing.write_bytes(b"original")
+
+    worker = DownloadWorker(progress_tracker=ProgressTracker())
+
+    def fake_exec(item, final_file_path, overwrite=False):
+        final_file_path.write_bytes(b"new download")
+        return True
+
+    monkeypatch.setattr(worker, "_execute_yt_dlp", fake_exec)
+
+    item = QueueItem(
+        id="ask_1",
+        playlist_index=1,
+        video_id="abc12345678",
+        title="Demo",
+        url="https://www.youtube.com/watch?v=abc12345678",
+        filename="001 - Demo.mp4",
+        download_folder=str(tmp_path),
+    )
+    ok = worker.download_item(item, existing_file_policy=ExistingFilePolicy.ASK)
+    assert ok is True
+    assert item.filename == "001 - Demo (1).mp4"
+    assert existing.read_bytes() == b"original"
+    assert (tmp_path / "001 - Demo (1).mp4").read_bytes() == b"new download"
+
+
+def test_progress_tracker_resets_zero_speed():
+    """ProgressTracker updates speed_mbps to 0.0 when speed_bytes=0 is reported."""
+    from backend.downloader.progress_tracker import ProgressTracker
+    from backend.models.queue_item import QueueItem
+
+    tracker = ProgressTracker()
+    item = QueueItem(id="p1", playlist_index=1, video_id="v1", title="T", url="https://youtube.com/watch?v=v1")
+    tracker.update_item_progress(item, 500, 1000, speed_bytes=2 * 1024 * 1024)
+    assert item.progress.speed_mbps == 2.0
+    tracker.update_item_progress(item, 500, 1000, speed_bytes=0)
+    assert item.progress.speed_mbps == 0.0

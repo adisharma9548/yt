@@ -13,4 +13,4 @@ Write-Host "=============================================" -ForegroundColor Gree
 Write-Host "Frontend directory: $FrontendDir"
 Write-Host "`nLaunching Vite on http://localhost:5173..." -ForegroundColor Cyan
 
-npm run dev
+npm.cmd run dev

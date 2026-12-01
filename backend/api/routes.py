@@ -78,8 +78,8 @@ def start_download(request: StartDownloadRequest):
             detail={"error": "NO_VIDEOS", "message": "No videos provided in download request."}
         )
 
-    # Validate destination directory
-    val = validate_download_directory(request.download_folder)
+    # Validate destination directory (create target folder only when download actually starts)
+    val = validate_download_directory(request.download_folder, create_if_missing=True)
     if not val["valid"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -212,12 +212,20 @@ def select_folder(request: FolderSelectRequest):
     selected_dir = stdout.strip()
 
     if not selected_dir:
+        if rc != 0:
+            raise HTTPException(
+                status_code=status.HTTP_501_NOT_IMPLEMENTED,
+                detail={
+                    "error": "DIALOG_UNAVAILABLE",
+                    "message": "Native folder picker dialog is unavailable in this environment."
+                }
+            )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"error": "USER_CANCELLED", "message": "User cancelled folder selection"}
         )
 
-    val = validate_download_directory(selected_dir)
+    val = validate_download_directory(selected_dir, create_if_missing=False)
     if not val["valid"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -226,7 +234,7 @@ def select_folder(request: FolderSelectRequest):
 
     return FolderSelectResponse(
         folder=val["path"],
-        exists=True,
+        exists=val.get("exists", True),
         writable=True,
         free_space_mb=val["free_space_mb"]
     )
@@ -234,8 +242,8 @@ def select_folder(request: FolderSelectRequest):
 
 @router.post("/folder-validate", response_model=FolderSelectResponse)
 def validate_folder(request: OpenFolderRequest):
-    """Validates any typed or pasted folder path and returns free disk space."""
-    val = validate_download_directory(request.folder)
+    """Validates any typed or pasted folder path and returns free disk space without creating folders."""
+    val = validate_download_directory(request.folder, create_if_missing=False)
     if not val["valid"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -243,7 +251,7 @@ def validate_folder(request: OpenFolderRequest):
         )
     return FolderSelectResponse(
         folder=val["path"],
-        exists=True,
+        exists=val.get("exists", True),
         writable=True,
         free_space_mb=val["free_space_mb"]
     )
