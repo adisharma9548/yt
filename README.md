@@ -10,7 +10,7 @@
 [![Vite](https://img.shields.io/badge/Vite-8.3-646CFF.svg?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev)
 [![yt-dlp](https://img.shields.io/badge/Engine-yt--dlp-FF0000.svg?style=for-the-badge&logo=youtube&logoColor=white)](https://github.com/yt-dlp/yt-dlp)
 [![FFmpeg](https://img.shields.io/badge/Remuxer-FFmpeg-007808.svg?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org)
-[![Tests](https://img.shields.io/badge/Tests-54%20Passed-00FF66.svg?style=for-the-badge&logo=pytest&logoColor=black)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-57%20Passed-00FF66.svg?style=for-the-badge&logo=pytest&logoColor=black)](tests/)
 
 **A local desktop web application for analyzing and batch-downloading public YouTube videos and playlists with real-time WebSocket progress, automatic quality fallbacks, lossless FFmpeg stream remuxing, and a Neo-Brutalist UI.**
 
@@ -269,7 +269,7 @@ Run the full Python test suite from the project root:
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-All 54 tests cover URL normalization/validation, selection syntax parsing, Windows filename sanitization, queue persistence & crash-recovery resume, download worker retry/conflict policies, FFmpeg format selection, safe `FileResponse` streaming, and FastAPI endpoints.
+All 57 tests cover URL normalization/validation, selection syntax parsing, Windows filename sanitization, queue persistence & crash-recovery resume, download worker retry/conflict policies, FFmpeg format selection, safe `FileResponse` streaming, and FastAPI endpoints.
 
 ---
 
@@ -304,6 +304,7 @@ yt/
 | `FFMPEG MISSING` badge in navbar | `ffmpeg` binary not on `PATH` or local `tools/ffmpeg/` | Run `.\.venv\Scripts\python.exe scripts/setup_ffmpeg.py` or `winget install Gyan.FFmpeg`, then restart the backend. |
 | `No module named uvicorn` or `pytest` | Dependencies installed inside `.venv` but global `python` was invoked | Use `.\.venv\Scripts\python.exe -m ...` or `.\scripts\run_backend.ps1`. |
 | `VIDEO_UNAVAILABLE` on a video or playlist | Video/playlist is private, deleted, age-restricted, or region-locked | Verify the link opens in an incognito browser window without signing in. |
+| `BOT_VERIFICATION_REQUIRED` (`Sign in to confirm you're not a bot`) on Render/cloud | YouTube challenges shared cloud/datacenter IPs more strictly than residential IPs | Run the backend locally on your PC, **or** upload a Netscape `cookies.txt` Secret File on Render (`/etc/secrets/cookies.txt`) with `YTDLP_COOKIES_FILE=/etc/secrets/cookies.txt` (or `YTDLP_COOKIES_CONTENT`). Never commit cookies to Git. |
 | WebSocket disconnected / live progress not updating | Backend is not running on port `8000` or `CORS_ORIGINS` / `VITE_WS_URL` mismatch | Confirm `http://127.0.0.1:8000/api/health` returns `200 OK`; if using a custom backend URL, verify `CORS_ORIGINS` includes your frontend origin. |
 | Interrupted download after restart | Backend restarted mid-queue | Reopen the app—the UI restores the saved paused queue at Step 4 so you can click **Resume Queue**. |
 

@@ -49,3 +49,27 @@ PROGRESS_EMIT_INTERVAL_SECONDS = 0.5
 
 # FFmpeg detection
 FFMPEG_PATH = shutil.which("ffmpeg")
+
+
+def get_ytdlp_cookiefile() -> str | None:
+    """Returns path to a user-provided Netscape cookies.txt file if configured via env."""
+    cookies_file = (os.getenv("YTDLP_COOKIES_FILE") or "").strip()
+    if cookies_file:
+        p = Path(cookies_file)
+        if p.is_file() and p.stat().st_size > 0:
+            return str(p)
+
+    cookies_content = os.getenv("YTDLP_COOKIES_CONTENT") or ""
+    stripped = cookies_content.strip()
+    if stripped:
+        normalized = stripped.replace("\\n", "\n") if "\n" not in stripped else cookies_content
+        TEMP_DIR.mkdir(parents=True, exist_ok=True)
+        target = TEMP_DIR / "yt_cookies.txt"
+        target.write_text(normalized, encoding="utf-8")
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
+        return str(target)
+
+    return None

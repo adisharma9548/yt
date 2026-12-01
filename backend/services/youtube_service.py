@@ -1,7 +1,53 @@
 import yt_dlp
 from typing import Dict, Any, List, Optional
+from ..config import get_ytdlp_cookiefile
 from ..utils.logger import logger
 from ..utils.url_validator import parse_youtube_url
+
+
+class _YtdlpErrorCapture:
+    """Captures yt-dlp error lines so bot-check or geo-blocks are not masked."""
+
+    def __init__(self):
+        self.errors: List[str] = []
+
+    def debug(self, msg: str) -> None:
+        pass
+
+    def warning(self, msg: str) -> None:
+        pass
+
+    def error(self, msg: str) -> None:
+        if msg:
+            self.errors.append(msg)
+
+
+def _classify_ytdlp_error(raw_message: str) -> Dict[str, Any]:
+    lower = raw_message.lower()
+    if "sign in to confirm" in lower or "not a bot" in lower:
+        return {
+            "success": False,
+            "error": "BOT_VERIFICATION_REQUIRED",
+            "message": (
+                "YouTube blocked this server IP with bot verification ('Sign in to confirm you're not a bot'). "
+                "Cloud host IPs like Render require setting YTDLP_COOKIES_FILE or YTDLP_COOKIES_CONTENT, "
+                "or running the backend locally on your PC."
+            ),
+        }
+    if "private video" in lower:
+        return {"success": False, "error": "VIDEO_UNAVAILABLE", "message": "This video is private."}
+    if "age-restricted" in lower or "sign in" in lower:
+        return {
+            "success": False,
+            "error": "VIDEO_UNAVAILABLE",
+            "message": "This video is age-restricted and requires cookies/sign-in.",
+        }
+    cleaned = raw_message.split("ERROR:")[-1].strip() if raw_message else ""
+    return {
+        "success": False,
+        "error": "VIDEO_UNAVAILABLE",
+        "message": cleaned or "Video or playlist not found or is private.",
+    }
 
 
 def format_duration(seconds: Optional[int]) -> str:
@@ -76,20 +122,28 @@ class YouTubeService:
             }
 
         target_url = parsed.get("normalized_url") or url.strip()
+        err_capture = _YtdlpErrorCapture()
 
-        ydl_opts = {
+        ydl_opts: Dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
             "extract_flat": "in_playlist",  # Quickly fetch playlist entries
             "skip_download": True,
             "ignoreerrors": True,
+            "logger": err_capture,
         }
+        cookiefile = get_ytdlp_cookiefile()
+        if cookiefile:
+            ydl_opts["cookiefile"] = cookiefile
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 logger.info(f"Extracting metadata for: {target_url}")
                 info = ydl.extract_info(target_url, download=False)
                 if not info:
+                    if err_capture.errors:
+                        logger.warning(f"yt-dlp extraction failed: {err_capture.errors[-1]}")
+                        return _classify_ytdlp_error(err_capture.errors[-1])
                     return {
                         "success": False,
                         "error": "VIDEO_UNAVAILABLE",
@@ -108,11 +162,7 @@ class YouTubeService:
         except yt_dlp.utils.DownloadError as e:
             err_msg = str(e)
             logger.error(f"yt-dlp DownloadError: {err_msg}")
-            if "Private video" in err_msg:
-                return {"success": False, "error": "VIDEO_UNAVAILABLE", "message": "This video is private."}
-            elif "Sign in" in err_msg or "age-restricted" in err_msg.lower():
-                return {"success": False, "error": "VIDEO_UNAVAILABLE", "message": "This video is age-restricted and requires login."}
-            return {"success": False, "error": "VIDEO_UNAVAILABLE", "message": f"YouTube error: {err_msg.split('ERROR:')[-1].strip()}"}
+            return _classify_ytdlp_error(err_msg)
         except Exception as e:
             logger.error(f"Unexpected error in analyze_url: {e}", exc_info=True)
             return {

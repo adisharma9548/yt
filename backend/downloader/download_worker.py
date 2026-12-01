@@ -13,7 +13,7 @@ from ..services.filesystem_service import validate_download_directory
 from ..downloader.progress_tracker import ProgressTracker
 from ..utils.logger import logger
 from ..utils.filename_sanitizer import sanitize_filename, generate_filename, get_unique_filepath
-from ..config import RETRY_BACKOFF_SECONDS, FFMPEG_PATH
+from ..config import RETRY_BACKOFF_SECONDS, FFMPEG_PATH, get_ytdlp_cookiefile
 
 
 class DownloadCancelledException(Exception):
@@ -231,6 +231,10 @@ class DownloadWorker:
         ffmpeg_bin = ffmpeg_service.ffmpeg_path or FFMPEG_PATH
         if ffmpeg_bin:
             ydl_opts["ffmpeg_location"] = str(ffmpeg_bin)
+
+        cookiefile = get_ytdlp_cookiefile()
+        if cookiefile:
+            ydl_opts["cookiefile"] = cookiefile
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([item.url])

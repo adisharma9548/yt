@@ -296,3 +296,71 @@ def test_progress_tracker_resets_zero_speed():
     assert item.progress.speed_mbps == 2.0
     tracker.update_item_progress(item, 500, 1000, speed_bytes=0)
     assert item.progress.speed_mbps == 0.0
+
+
+def test_root_status_supports_get_and_head():
+    """Root `/` responds 200 OK for both GET and HEAD health probes (e.g. Render)."""
+    res_get = client.get("/")
+    assert res_get.status_code == 200
+    assert res_get.json()["status"] == "ok"
+
+    res_head = client.head("/")
+    assert res_head.status_code == 200
+
+
+def test_classify_bot_verification_error_and_analyze_surfacing(monkeypatch):
+    """yt-dlp bot-verification errors surface BOT_VERIFICATION_REQUIRED instead of private-video error."""
+    from backend.services.youtube_service import _classify_ytdlp_error
+
+    classified = _classify_ytdlp_error(
+        "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication."
+    )
+    assert classified["success"] is False
+    assert classified["error"] == "BOT_VERIFICATION_REQUIRED"
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def extract_info(self, url, download=False):
+            self.opts["logger"].error(
+                "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you're not a bot."
+            )
+            return None
+
+    import yt_dlp
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    result = youtube_service.analyze_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    assert result["success"] is False
+    assert result["error"] == "BOT_VERIFICATION_REQUIRED"
+
+
+def test_get_ytdlp_cookiefile_env_modes(tmp_path, monkeypatch):
+    """get_ytdlp_cookiefile resolves YTDLP_COOKIES_FILE and materializes YTDLP_COOKIES_CONTENT."""
+    import backend.config as cfg
+
+    monkeypatch.delenv("YTDLP_COOKIES_FILE", raising=False)
+    monkeypatch.delenv("YTDLP_COOKIES_CONTENT", raising=False)
+    monkeypatch.setattr(cfg, "TEMP_DIR", tmp_path)
+
+    assert cfg.get_ytdlp_cookiefile() is None
+
+    cookie_path = tmp_path / "custom_cookies.txt"
+    cookie_path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+    monkeypatch.setenv("YTDLP_COOKIES_FILE", str(cookie_path))
+    assert cfg.get_ytdlp_cookiefile() == str(cookie_path)
+
+    monkeypatch.delenv("YTDLP_COOKIES_FILE", raising=False)
+    monkeypatch.setenv("YTDLP_COOKIES_CONTENT", "# Netscape HTTP Cookie File\\n.youtube.com\tTRUE\t/\tTRUE\t0\tTEST\t1\n")
+    materialized = cfg.get_ytdlp_cookiefile()
+    assert materialized == str(tmp_path / "yt_cookies.txt")
+    content = (tmp_path / "yt_cookies.txt").read_text(encoding="utf-8")
+    assert ".youtube.com" in content
+    assert "\\n" not in content

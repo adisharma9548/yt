@@ -65,6 +65,12 @@ app.add_middleware(
 app.include_router(router)
 
 
+@app.api_route("/", methods=["GET", "HEAD"])
+def root_status():
+    """Root health endpoint for cloud platform probes (e.g. Render)."""
+    return {"service": "YT Ripper Pro API", "status": "ok", "health": "/api/health"}
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     """Real-time progress streaming WebSocket endpoint."""
