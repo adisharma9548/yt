@@ -227,7 +227,7 @@ export async function writeUrlToFileHandle(
   handle: BrowserFileSystemFileHandle,
   url: string
 ): Promise<void> {
-  const response = await fetch(url);
+  const response = await fetch(url, { credentials: 'include' });
   if (!response.ok) {
     throw new Error(`Download failed with status ${response.status}`);
   }
@@ -296,7 +296,7 @@ export async function triggerExplicitUserConfirmedDownload(params: {
 }): Promise<void> {
   let downloadBlob = params.blob;
   if (!downloadBlob && params.url) {
-    const response = await fetch(params.url);
+    const response = await fetch(params.url, { credentials: 'include' });
     if (!response.ok) {
       throw new Error(`Download failed with status ${response.status}`);
     }
@@ -399,7 +399,7 @@ export async function saveUrlToDirectoryHandle(
     }
   }
 
-  const response = await fetch(url);
+  const response = await fetch(url, { credentials: 'include' });
   if (!response.ok) {
     throw new Error(`Failed to fetch ${fileName} (HTTP ${response.status}).`);
   }

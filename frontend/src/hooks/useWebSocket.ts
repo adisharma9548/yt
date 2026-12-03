@@ -12,6 +12,7 @@ export interface WebSocketMessage {
     total_bytes: number;
     speed_mbps: number;
     eta_seconds: number;
+    stage?: string | null;
   };
   overall_status?: string;
   queue_items?: import('../services/types').QueueItemState[];
@@ -41,12 +42,20 @@ export interface WebSocketMessage {
   }>;
 }
 
-export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void) {
+export function useWebSocket(
+  onMessageReceived?: (msg: WebSocketMessage) => void,
+  enabled: boolean = true
+) {
   const [isConnected, setIsConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<number | undefined>(undefined);
   const unmountedRef = useRef(false);
+  const enabledRef = useRef(enabled);
   const connectRef = useRef<() => void>(undefined);
+
+  useEffect(() => {
+    enabledRef.current = enabled;
+  }, [enabled]);
 
   // Keep latest callback in a ref so a new callback doesn't tear down the socket
   const onMessageRef = useRef(onMessageReceived);
@@ -92,7 +101,7 @@ export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void
 
       ws.onclose = () => {
         setIsConnected(false);
-        if (unmountedRef.current) return; // don't reconnect after unmount
+        if (unmountedRef.current || !enabledRef.current) return; // don't reconnect after unmount or logout
         // Attempt reconnect after 3 seconds
         reconnectTimeoutRef.current = window.setTimeout(() => {
           connectRef.current?.();
@@ -113,8 +122,19 @@ export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void
 
   useEffect(() => {
     unmountedRef.current = false;
+    if (!enabled) {
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+      }
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      return;
+    }
+
     const initTimer = window.setTimeout(() => {
-      if (!unmountedRef.current) {
+      if (!unmountedRef.current && enabledRef.current) {
         connect();
       }
     }, 0);
@@ -126,9 +146,10 @@ export function useWebSocket(onMessageReceived?: (msg: WebSocketMessage) => void
       }
       if (wsRef.current) {
         wsRef.current.close();
+        wsRef.current = null;
       }
     };
-  }, [connect]);
+  }, [connect, enabled]);
 
   const sendPing = useCallback(() => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {

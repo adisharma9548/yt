@@ -103,6 +103,7 @@ class DownloadWorker:
                     item.progress.percentage = 100.0
                     item.progress.speed_mbps = 0.0
                     item.progress.eta_seconds = 0
+                    item.progress.stage = ""
                     item.error = None
                     item.error_details = None
                     self.progress_tracker.update_item_progress(
@@ -111,7 +112,8 @@ class DownloadWorker:
                         total_bytes=item.progress.total_bytes or 1,
                         speed_bytes=0,
                         eta_seconds=0,
-                        force_emit=True
+                        force_emit=True,
+                        stage="",
                     )
                     if status_update_cb:
                         status_update_cb(item)
@@ -172,6 +174,8 @@ class DownloadWorker:
         safe_stem = final_file_path.stem.replace("%", "%%")
         outtmpl = str(final_file_path.parent / f"{safe_stem}.%(ext)s")
         format_spec = youtube_service.get_yt_dlp_format_selector(item.quality)
+        stream_done = [0]
+        item.progress.stage = "downloading"
 
         def progress_hook(d: Dict[str, Any]):
             # Check pause
@@ -186,34 +190,64 @@ class DownloadWorker:
 
             status = d.get("status")
             if status == "downloading":
-                downloaded = d.get("downloaded_bytes", 0)
-                total = d.get("total_bytes") or d.get("total_bytes_estimate", 0)
-                speed = d.get("speed", 0)
-                eta = d.get("eta", 0)
+                stream_downloaded = d.get("downloaded_bytes") or 0
+                stream_total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                speed = d.get("speed") or 0
+                eta = d.get("eta") or 0
+
+                req_formats = (d.get("info_dict") or {}).get("requested_formats") or []
+                format_sizes = [
+                    (f.get("filesize") or f.get("filesize_approx") or 0)
+                    for f in req_formats
+                ]
+                if format_sizes and all(s > 0 for s in format_sizes):
+                    grand_total = sum(format_sizes)
+                elif stream_total > 0:
+                    grand_total = stream_done[0] + stream_total
+                else:
+                    grand_total = 0
 
                 self.progress_tracker.update_item_progress(
                     item=item,
-                    bytes_downloaded=downloaded,
-                    total_bytes=total,
+                    bytes_downloaded=stream_done[0] + stream_downloaded,
+                    total_bytes=grand_total,
                     speed_bytes=speed,
-                    eta_seconds=eta
+                    eta_seconds=eta,
+                    stage="downloading",
                 )
             elif status == "finished":
-                downloaded = d.get("downloaded_bytes", 0) or d.get("total_bytes", 0)
-                total = d.get("total_bytes") or downloaded
-                self.progress_tracker.update_item_progress(
-                    item=item,
-                    bytes_downloaded=downloaded,
-                    total_bytes=total,
-                    speed_bytes=0,
-                    eta_seconds=0,
-                    force_emit=True
+                finished_bytes = (
+                    d.get("downloaded_bytes")
+                    or d.get("total_bytes")
+                    or d.get("total_bytes_estimate")
+                    or 0
                 )
+                stream_done[0] += finished_bytes
+
+        def postprocessor_hook(d: Dict[str, Any]):
+            if self.cancel_event.is_set():
+                raise DownloadCancelledException("Download cancelled by user")
+
+            if d.get("status") in ("started", "processing"):
+                pp_name = str(d.get("postprocessor") or "")
+                if "merger" in pp_name.lower() or "ffmpeg" in pp_name.lower():
+                    downloaded = stream_done[0] if stream_done[0] > 0 else item.progress.bytes_downloaded
+                    total = max(item.progress.total_bytes, downloaded) if item.progress.total_bytes > 0 else 0
+                    self.progress_tracker.update_item_progress(
+                        item=item,
+                        bytes_downloaded=downloaded,
+                        total_bytes=total,
+                        speed_bytes=0,
+                        eta_seconds=0,
+                        force_emit=True,
+                        stage="merging",
+                    )
 
         ydl_opts = {
             "format": format_spec,
             "outtmpl": outtmpl,
             "progress_hooks": [progress_hook],
+            "postprocessor_hooks": [postprocessor_hook],
             "quiet": True,
             "no_warnings": True,
             "ignoreerrors": False,

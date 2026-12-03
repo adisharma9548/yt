@@ -138,3 +138,24 @@ export function generateFilenamePreview(
   }
   return `${padIndex} - ${cleanTitle}.mp4`;
 }
+
+const GMAIL_PATTERN = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@gmail\.com$/;
+
+export function validateGmailClient(rawEmail: string): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const normalized = (rawEmail || '').trim().toLowerCase();
+  if (!normalized) {
+    return { valid: false, normalized, error: 'Please enter your @gmail.com email address.' };
+  }
+  if (normalized.length > 254 || !GMAIL_PATTERN.test(normalized)) {
+    return { valid: false, normalized, error: 'Only valid @gmail.com addresses are allowed.' };
+  }
+  const localPart = normalized.split('@')[0];
+  if (localPart.startsWith('.') || localPart.endsWith('.') || localPart.includes('..')) {
+    return { valid: false, normalized, error: 'Only valid @gmail.com addresses are allowed.' };
+  }
+  return { valid: true, normalized };
+}

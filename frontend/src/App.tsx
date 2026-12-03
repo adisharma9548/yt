@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Loader2 } from 'lucide-react';
 import { Navbar } from './components/Navbar';
+import { LandingPage } from './pages/LandingPage';
+import { LoginPage } from './pages/LoginPage';
+import { SignupPage } from './pages/SignupPage';
 import { UrlInputPage } from './pages/UrlInputPage';
 import { VideoListPage } from './pages/VideoListPage';
 import { QualitySelectPage } from './pages/QualitySelectPage';
@@ -7,9 +11,11 @@ import { DownloadPage } from './pages/DownloadPage';
 import { CompletionPage } from './pages/CompletionPage';
 import { useWebSocket } from './hooks/useWebSocket';
 import type { WebSocketMessage } from './hooks/useWebSocket';
-import { api } from './services/api';
+import { api, setUnauthorizedHandler } from './services/api';
 import type {
   AnalyzeResponse,
+  AuthUser,
+  AuthView,
   HealthResponse,
   QueueStatusResponse,
 } from './services/types';
@@ -47,6 +53,13 @@ export const App: React.FC = () => {
       document.body.classList.remove('light-theme');
     }
   }, [theme]);
+
+  // Auth State
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [authView, setAuthView] = useState<AuthView>('landing');
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
 
   // Wizard Step: 1 = URL, 2 = List, 3 = Config, 4 = Download, 5 = Complete
   const [currentStep, setCurrentStep] = useState<number>(1);
@@ -118,6 +131,9 @@ export const App: React.FC = () => {
   // Persist finished downloads to user-picked Save As / Directory Handle exactly once
   const finalizeAndShowCompletion = useCallback(async (status: QueueStatusResponse) => {
     setQueueStatus(status);
+    if (typeof status.elapsed_seconds === 'number') {
+      setElapsedSeconds(status.elapsed_seconds);
+    }
     setCurrentStep(5);
 
     if (!status.queue_id || finalizedQueueIdRef.current === status.queue_id) {
@@ -168,11 +184,13 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Initial Health Check & Crash-Recovery Queue Check (never auto-set downloadFolder to Downloads)
+  // Initial Health Check, Session Restore, & Crash-Recovery Queue Check
   useEffect(() => {
+    let active = true;
     const fetchStartupState = async () => {
       try {
         const h = await api.getHealth();
+        if (!active) return;
         setHealth(h);
         if (typeof h.free_space_mb === 'number') {
           setFreeSpaceMb(h.free_space_mb);
@@ -182,22 +200,42 @@ export const App: React.FC = () => {
       }
 
       try {
-        const status = await api.getDownloadStatus();
-        const hasPending = status.queue_items?.some(
-          (i) => i.status === 'waiting' || i.status === 'downloading'
-        );
-        if (
-          status.overall_status === 'downloading' ||
-          (status.overall_status === 'paused' && hasPending)
-        ) {
-          setQueueStatus(status);
-          setCurrentStep(4);
+        const currentUser = await api.getMe();
+        if (!active) return;
+        setUser(currentUser);
+
+        try {
+          const status = await api.getDownloadStatus();
+          if (!active) return;
+          const hasPending = status.queue_items?.some(
+            (i) => i.status === 'waiting' || i.status === 'downloading'
+          );
+          if (
+            status.overall_status === 'downloading' ||
+            (status.overall_status === 'paused' && hasPending)
+          ) {
+            setQueueStatus(status);
+            if (typeof status.elapsed_seconds === 'number') {
+              setElapsedSeconds(status.elapsed_seconds);
+            }
+            setCurrentStep(4);
+          }
+        } catch {
+          // Ignore if queue status endpoint is unavailable on startup
         }
       } catch {
-        // Ignore if queue status endpoint is unavailable on startup
+        if (!active) return;
+        setUser(null);
+      } finally {
+        if (active) {
+          setAuthLoading(false);
+        }
       }
     };
     fetchStartupState();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Real-time WebSocket Progress Listener
@@ -205,11 +243,11 @@ export const App: React.FC = () => {
     if (msg.event_type === 'progress_update') {
       setQueueStatus((prev) => {
         const updated = { ...prev };
-        if ((msg as any).overall_status) {
-          updated.overall_status = (msg as any).overall_status;
+        if (msg.overall_status) {
+          updated.overall_status = msg.overall_status as QueueStatusResponse['overall_status'];
         }
-        if ((msg as any).queue_items) {
-          updated.queue_items = (msg as any).queue_items;
+        if (msg.queue_items) {
+          updated.queue_items = msg.queue_items;
         }
         if (msg.current_video) {
           updated.current_video_index = msg.current_video.index;
@@ -221,6 +259,7 @@ export const App: React.FC = () => {
             total_bytes: msg.current_video.total_bytes,
             speed_mbps: msg.current_video.speed_mbps,
             eta_seconds: msg.current_video.eta_seconds,
+            stage: msg.current_video.stage,
           };
         }
         if (msg.queue_summary) {
@@ -229,7 +268,7 @@ export const App: React.FC = () => {
         return updated;
       });
 
-      if ((msg as any).overall_status === 'completed' || (msg as any).overall_status === 'cancelled') {
+      if (msg.overall_status === 'completed' || msg.overall_status === 'cancelled') {
         api.getDownloadStatus().then((status) => {
           finalizeAndShowCompletion(status);
         });
@@ -241,7 +280,7 @@ export const App: React.FC = () => {
     }
   }, [finalizeAndShowCompletion]);
 
-  useWebSocket(handleWebSocketMessage);
+  useWebSocket(handleWebSocketMessage, Boolean(user));
 
   // Polling fallback during download step
   useEffect(() => {
@@ -274,22 +313,34 @@ export const App: React.FC = () => {
         }
       }, 1000);
 
-      // Elapsed timer
-      timerRef.current = window.setInterval(() => {
-        setElapsedSeconds((prev) => prev + 1);
-      }, 1000);
-
       return () => {
         disposed = true;
         clearInterval(pollInterval);
-        clearInterval(timerRef.current);
       };
-    } else {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-      }
     }
   }, [currentStep, finalizeAndShowCompletion]);
+
+  // Elapsed timer (ticks only while actively downloading, not when paused)
+  useEffect(() => {
+    if (currentStep !== 4 || queueStatus.overall_status !== 'downloading') {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = undefined;
+      }
+      return;
+    }
+
+    timerRef.current = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = undefined;
+      }
+    };
+  }, [currentStep, queueStatus.overall_status]);
 
   // Actions
   const handleAnalyzeUrl = async (url: string) => {
@@ -429,9 +480,11 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     setMetadata(null);
     setSelectedIndices([]);
+    setAnalysisError(null);
+    setStartError(null);
     updatePendingFileHandle(null);
     updateDirectoryHandle(null);
     setAutoSaveNotice(null);
@@ -463,6 +516,38 @@ export const App: React.FC = () => {
     });
     setElapsedSeconds(0);
     setCurrentStep(1);
+  }, []);
+
+  // Global 401 handler: return to login view when a protected request fails with 401
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setUser(null);
+      handleReset();
+      setAuthNotice('Your session expired or you are not logged in. Please sign in to continue.');
+      setAuthView('login');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [handleReset]);
+
+  const handleAuthSuccess = (authenticatedUser: AuthUser) => {
+    setAuthNotice(null);
+    setUser(authenticatedUser);
+    handleReset();
+  };
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+    try {
+      await api.logout();
+    } catch {
+      // Clear local session state even if logout request fails
+    } finally {
+      setUser(null);
+      handleReset();
+      setAuthNotice(null);
+      setAuthView('landing');
+      setIsLoggingOut(false);
+    }
   };
 
   // Calculate total estimated MB for selected videos
@@ -486,79 +571,144 @@ export const App: React.FC = () => {
         currentStep={currentStep}
         theme={theme}
         onToggleTheme={toggleTheme}
+        user={user}
+        authView={authView}
+        onNavigateAuth={(view) => {
+          setAuthNotice(null);
+          setAuthView(view);
+        }}
+        onLogout={handleLogout}
+        isLoggingOut={isLoggingOut}
       />
 
       <main className="flex-1">
-        {currentStep === 1 && (
-          <UrlInputPage
-            onAnalyze={handleAnalyzeUrl}
-            isLoading={isAnalyzing}
-            error={analysisError}
-          />
-        )}
+        {authLoading ? (
+          <div className="max-w-md mx-auto py-20 px-4 font-mono">
+            <div className="bg-theme-card border-4 border-black shadow-brutal p-8 text-center">
+              <Loader2 className="w-8 h-8 animate-spin mx-auto mb-3 text-[#00FF66]" />
+              <p className="text-sm font-black uppercase text-theme-text">
+                CHECKING SESSION...
+              </p>
+            </div>
+          </div>
+        ) : !user ? (
+          <>
+            {authView === 'landing' && (
+              <LandingPage
+                onGetStarted={() => {
+                  setAuthNotice(null);
+                  setAuthView('signup');
+                }}
+                onLogin={() => {
+                  setAuthNotice(null);
+                  setAuthView('login');
+                }}
+              />
+            )}
 
-        {currentStep === 2 && metadata && (
-          <VideoListPage
-            metadata={metadata}
-            selectedIndices={selectedIndices}
-            onSelectionChange={setSelectedIndices}
-            onProceed={() => setCurrentStep(3)}
-            onBack={() => setCurrentStep(1)}
-            selectedQuality={selectedQuality}
-          />
-        )}
+            {authView === 'login' && (
+              <LoginPage
+                onSuccess={handleAuthSuccess}
+                onSwitchToSignup={() => {
+                  setAuthNotice(null);
+                  setAuthView('signup');
+                }}
+                onBackToLanding={() => {
+                  setAuthNotice(null);
+                  setAuthView('landing');
+                }}
+                notice={authNotice}
+              />
+            )}
 
-        {currentStep === 3 && metadata && (
-          <QualitySelectPage
-            selectedQuality={selectedQuality}
-            onSelectQuality={setSelectedQuality}
-            selectedCount={selectedIndices.length}
-            totalEstimatedMb={totalEstimatedMb}
-            downloadFolder={downloadFolder}
-            onFolderChange={setDownloadFolder}
-            freeSpaceMb={freeSpaceMb}
-            onFreeSpaceChange={setFreeSpaceMb}
-            namingMode={namingMode}
-            onNamingModeChange={setNamingMode}
-            customTemplate={customTemplate}
-            onCustomTemplateChange={setCustomTemplate}
-            filePolicy={filePolicy}
-            onFilePolicyChange={setFilePolicy}
-            onStartDownload={handleStartDownload}
-            onBack={() => setCurrentStep(2)}
-            sampleVideoTitle={metadata.videos[0]?.title || ''}
-            pendingFileHandle={pendingFileHandle}
-            onPendingFileHandleChange={updatePendingFileHandle}
-            directoryHandle={directoryHandle}
-            onDirectoryHandleChange={updateDirectoryHandle}
-            startError={startError}
-          />
-        )}
+            {authView === 'signup' && (
+              <SignupPage
+                onSuccess={handleAuthSuccess}
+                onSwitchToLogin={() => {
+                  setAuthNotice(null);
+                  setAuthView('login');
+                }}
+                onBackToLanding={() => {
+                  setAuthNotice(null);
+                  setAuthView('landing');
+                }}
+              />
+            )}
+          </>
+        ) : (
+          <>
+            {currentStep === 1 && (
+              <UrlInputPage
+                onAnalyze={handleAnalyzeUrl}
+                isLoading={isAnalyzing}
+                error={analysisError}
+              />
+            )}
 
-        {currentStep === 4 && (
-          <DownloadPage
-            queueStatus={queueStatus}
-            elapsedSeconds={elapsedSeconds}
-            onPause={handlePause}
-            onResume={handleResume}
-            onCancelCurrent={handleCancelCurrent}
-            onCancelAll={handleCancelAll}
-            onViewReport={() => setCurrentStep(5)}
-          />
-        )}
+            {currentStep === 2 && metadata && (
+              <VideoListPage
+                metadata={metadata}
+                selectedIndices={selectedIndices}
+                onSelectionChange={setSelectedIndices}
+                onProceed={() => setCurrentStep(3)}
+                onBack={() => setCurrentStep(1)}
+                selectedQuality={selectedQuality}
+              />
+            )}
 
-        {currentStep === 5 && (
-          <CompletionPage
-            queueStatus={queueStatus}
-            downloadFolder={downloadFolder}
-            directoryHandle={directoryHandle}
-            elapsedSeconds={elapsedSeconds}
-            isAutoSaving={isAutoSaving}
-            autoSaveNotice={autoSaveNotice}
-            autoSaveError={autoSaveError}
-            onRetryFailed={handleRetryFailed}
-            onReset={handleReset}
-          />
+            {currentStep === 3 && metadata && (
+              <QualitySelectPage
+                selectedQuality={selectedQuality}
+                onSelectQuality={setSelectedQuality}
+                selectedCount={selectedIndices.length}
+                totalEstimatedMb={totalEstimatedMb}
+                downloadFolder={downloadFolder}
+                onFolderChange={setDownloadFolder}
+                freeSpaceMb={freeSpaceMb}
+                onFreeSpaceChange={setFreeSpaceMb}
+                namingMode={namingMode}
+                onNamingModeChange={setNamingMode}
+                customTemplate={customTemplate}
+                onCustomTemplateChange={setCustomTemplate}
+                filePolicy={filePolicy}
+                onFilePolicyChange={setFilePolicy}
+                onStartDownload={handleStartDownload}
+                onBack={() => setCurrentStep(2)}
+                sampleVideoTitle={metadata.videos[0]?.title || ''}
+                pendingFileHandle={pendingFileHandle}
+                onPendingFileHandleChange={updatePendingFileHandle}
+                directoryHandle={directoryHandle}
+                onDirectoryHandleChange={updateDirectoryHandle}
+                startError={startError}
+              />
+            )}
+
+            {currentStep === 4 && (
+              <DownloadPage
+                queueStatus={queueStatus}
+                elapsedSeconds={elapsedSeconds}
+                onPause={handlePause}
+                onResume={handleResume}
+                onCancelCurrent={handleCancelCurrent}
+                onCancelAll={handleCancelAll}
+                onViewReport={() => setCurrentStep(5)}
+              />
+            )}
+
+            {currentStep === 5 && (
+              <CompletionPage
+                queueStatus={queueStatus}
+                downloadFolder={downloadFolder}
+                directoryHandle={directoryHandle}
+                elapsedSeconds={elapsedSeconds}
+                isAutoSaving={isAutoSaving}
+                autoSaveNotice={autoSaveNotice}
+                autoSaveError={autoSaveError}
+                onRetryFailed={handleRetryFailed}
+                onReset={handleReset}
+              />
+            )}
+          </>
         )}
       </main>
 

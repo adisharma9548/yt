@@ -10,6 +10,7 @@ class DownloadProgress:
     percentage: float = 0.0
     speed_mbps: float = 0.0
     eta_seconds: int = 0
+    stage: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -48,6 +49,7 @@ class QueueItem:
             percentage=prog_data.get("percentage", 0.0),
             speed_mbps=prog_data.get("speed_mbps", 0.0),
             eta_seconds=prog_data.get("eta_seconds", 0),
+            stage=prog_data.get("stage"),
         )
         status_raw = data.get("status", DownloadStatus.WAITING)
         try:

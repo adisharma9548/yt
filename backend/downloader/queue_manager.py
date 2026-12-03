@@ -27,6 +27,8 @@ class QueueManager:
         self.existing_file_policy: ExistingFilePolicy = ExistingFilePolicy.SKIP
         self.start_time: float = 0.0
         self.end_time: float = 0.0
+        self.accumulated_elapsed: float = 0.0
+        self.segment_start_time: float = 0.0
 
         # Thread synchronization
         self.pause_event = threading.Event()
@@ -102,8 +104,11 @@ class QueueManager:
             self.cancel_current_event = threading.Event()
             self.cancel_all_event = threading.Event()
             self.overall_status = "downloading"
-            self.start_time = time.time()
+            now = time.time()
+            self.start_time = now
             self.end_time = 0.0
+            self.accumulated_elapsed = 0.0
+            self.segment_start_time = now
 
             for idx, raw in enumerate(items, start=1):
                 raw["playlist_index"] = raw.get("index", idx)
@@ -142,6 +147,9 @@ class QueueManager:
         """Pauses the download queue."""
         with self._lock:
             if self.overall_status == "downloading":
+                if self.segment_start_time > 0:
+                    self.accumulated_elapsed += max(0.0, time.time() - self.segment_start_time)
+                    self.segment_start_time = 0.0
                 self.pause_event.clear()
                 self.overall_status = "paused"
                 self.save_state()
@@ -160,6 +168,7 @@ class QueueManager:
                         self.overall_status = "downloading"
                         self.start_time = self.start_time or time.time()
                         self.end_time = 0.0
+                        self.segment_start_time = time.time()
                         self.cancel_current_event = threading.Event()
                         self.cancel_all_event = threading.Event()
                         self._spawn_worker(
@@ -171,8 +180,11 @@ class QueueManager:
                         )
                     else:
                         self.overall_status = "completed" if self.items else "downloading"
+                        if self.overall_status == "downloading":
+                            self.segment_start_time = time.time()
                 else:
                     self.overall_status = "downloading"
+                    self.segment_start_time = time.time()
                 self.save_state()
                 logger.info("Download queue resumed.")
                 return True
@@ -190,6 +202,7 @@ class QueueManager:
             if self.overall_status == "paused":
                 self.pause_event.set()
                 self.overall_status = "downloading"
+                self.segment_start_time = time.time()
             current_item = self.get_current_item()
             if current_item:
                 cancelled_id = current_item.id
@@ -220,6 +233,9 @@ class QueueManager:
             self.cancel_all_event.set()
             self.cancel_current_event.set()
             self.pause_event.set()  # Unblock if paused so thread can exit
+            if self.segment_start_time > 0:
+                self.accumulated_elapsed += max(0.0, time.time() - self.segment_start_time)
+                self.segment_start_time = 0.0
             self.overall_status = "cancelled"
 
             cancelled_count = 0
@@ -251,6 +267,8 @@ class QueueManager:
                 item.error_details = None
 
             self.overall_status = "downloading"
+            self.end_time = 0.0
+            self.segment_start_time = time.time()
             self.pause_event = threading.Event()
             self.pause_event.set()
             self.cancel_current_event = threading.Event()
@@ -333,6 +351,9 @@ class QueueManager:
             with self._lock:
                 if self.queue_id == run_qid:
                     self.end_time = time.time()
+                    if self.segment_start_time > 0:
+                        self.accumulated_elapsed += max(0.0, self.end_time - self.segment_start_time)
+                        self.segment_start_time = 0.0
                     if ca_ev.is_set():
                         self.overall_status = "cancelled"
                     else:
@@ -345,7 +366,19 @@ class QueueManager:
 
     def _on_item_status_updated(self, item: QueueItem):
         """Callback when an item changes status."""
-        self.progress_tracker.emit_progress(item, queue_summary=self.get_summary())
+        with self._lock:
+            summary = self.get_summary()
+        self.progress_tracker.emit_progress(item, queue_summary=summary)
+
+    def _get_elapsed_seconds(self) -> int:
+        """Returns active elapsed seconds excluding paused intervals."""
+        total = self.accumulated_elapsed
+        if self.overall_status == "downloading" and self.segment_start_time > 0:
+            total += max(0.0, time.time() - self.segment_start_time)
+        elif total == 0.0 and self.start_time > 0:
+            end = self.end_time if self.end_time > 0 else time.time()
+            total = max(0.0, end - self.start_time)
+        return int(total)
 
     def _emit_completion_event(self):
         """Broadcasts download_complete event to WebSocket clients."""
@@ -354,7 +387,7 @@ class QueueManager:
 
         with self._lock:
             summary = self.get_summary()
-            elapsed_sec = int(self.end_time - self.start_time) if self.start_time else 0
+            elapsed_sec = self._get_elapsed_seconds()
             total_bytes = sum(i.progress.bytes_downloaded for i in self.items)
 
             failed_items = [
@@ -422,6 +455,7 @@ class QueueManager:
             return {
                 "queue_id": self.queue_id,
                 "overall_status": self.overall_status,
+                "elapsed_seconds": self._get_elapsed_seconds(),
                 "current_video_index": current.playlist_index if current else 0,
                 "current_video_id": current.video_id if current else "",
                 "current_video_title": current.title if current else "",
@@ -430,7 +464,8 @@ class QueueManager:
                     "bytes_downloaded": 0,
                     "total_bytes": 0,
                     "speed_mbps": 0.0,
-                    "eta_seconds": 0
+                    "eta_seconds": 0,
+                    "stage": None,
                 },
                 "queue_items": [item.to_dict() for item in self.items],
                 "summary": summary
@@ -443,6 +478,7 @@ class QueueManager:
             state = {
                 "queue_id": self.queue_id,
                 "overall_status": self.overall_status,
+                "elapsed_seconds": self._get_elapsed_seconds(),
                 "download_folder": self.download_folder,
                 "existing_file_policy": self.existing_file_policy.value if isinstance(self.existing_file_policy, ExistingFilePolicy) else self.existing_file_policy,
                 "items": [item.to_dict() for item in self.items],
@@ -467,6 +503,8 @@ class QueueManager:
                 data = json.load(f)
             self.queue_id = data.get("queue_id", self.queue_id)
             self.overall_status = data.get("overall_status", "idle")
+            self.accumulated_elapsed = float(data.get("elapsed_seconds", 0.0) or 0.0)
+            self.segment_start_time = 0.0
             self.download_folder = data.get("download_folder", "")
             raw_policy = data.get("existing_file_policy", "skip")
             try:

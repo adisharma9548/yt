@@ -1,6 +1,6 @@
 import React from 'react';
 import { Download, Clock, Zap, Film } from 'lucide-react';
-import type { QueueProgress, QueueSummary } from '../services/types';
+import type { QueueItemState, QueueProgress, QueueSummary } from '../services/types';
 import { formatBytes, formatTimeRemaining } from '../services/utils';
 
 interface ProgressBarProps {
@@ -11,6 +11,37 @@ interface ProgressBarProps {
   summary: QueueSummary;
   overallStatus: string;
   elapsedSeconds: number;
+  items?: QueueItemState[];
+}
+
+const DONE_STATUSES = new Set(['completed', 'skipped', 'failed', 'cancelled']);
+
+function getFriendlyStatusLabel(
+  overallStatus: string,
+  isComplete: boolean,
+  allFailed: boolean,
+  isMerging: boolean
+): string {
+  if (isComplete) {
+    if (allFailed) return 'Failed';
+    if (overallStatus === 'cancelled') return 'Cancelled';
+    return 'Completed';
+  }
+  if (isMerging && overallStatus === 'downloading') return 'Merging';
+  switch (overallStatus) {
+    case 'downloading':
+      return 'Downloading';
+    case 'paused':
+      return 'Paused';
+    case 'completed':
+      return 'Completed';
+    case 'cancelled':
+      return 'Cancelled';
+    case 'idle':
+      return 'Idle';
+    default:
+      return overallStatus;
+  }
 }
 
 export const ProgressBar: React.FC<ProgressBarProps> = ({
@@ -21,31 +52,83 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
   summary,
   overallStatus,
   elapsedSeconds,
+  items = [],
 }) => {
-  // Overall percentage based on completed items + fractional progress of current item
   const cancelledCount = summary.cancelled ?? 0;
   const isComplete =
     overallStatus === 'completed' ||
     overallStatus === 'cancelled' ||
     (totalVideos > 0 &&
       summary.completed + summary.skipped + summary.failed + cancelledCount >= totalVideos);
-  const completedCount = isComplete ? totalVideos : (summary.completed + summary.skipped);
-  const currentFraction = (currentProgress.percentage || 0) / 100;
+
+  const isPaused = !isComplete && overallStatus === 'paused';
+  const allFailed = isComplete && totalVideos > 0 && summary.failed === totalVideos;
+  const isCancelled = isComplete && overallStatus === 'cancelled';
+  const isMerging = !isComplete && !isPaused && currentProgress.stage === 'merging';
+  const isIndeterminate =
+    !isComplete &&
+    !isMerging &&
+    overallStatus === 'downloading' &&
+    (currentProgress.total_bytes || 0) === 0;
+
+  // Compute progress units from queue items to prevent double-counting finished videos
+  const unitsDone =
+    items.length > 0
+      ? items.reduce((acc, item) => {
+          if (DONE_STATUSES.has(item.status)) return acc + 1;
+          if (item.status === 'downloading') {
+            return acc + Math.min(1, Math.max(0, (item.progress?.percentage || 0) / 100));
+          }
+          return acc;
+        }, 0)
+      : summary.completed + summary.skipped + summary.failed + cancelledCount;
+
+  const doneCount = isComplete
+    ? totalVideos
+    : items.length > 0
+      ? items.filter((item) => DONE_STATUSES.has(item.status)).length
+      : summary.completed + summary.skipped + summary.failed + cancelledCount;
+
   const overallPercentage = isComplete
     ? 100
-    : (totalVideos > 0
-        ? Math.min(100, Math.round(((completedCount + currentFraction) / totalVideos) * 100))
-        : 0);
+    : totalVideos > 0
+      ? Math.min(100, Math.round((unitsDone / totalVideos) * 100))
+      : 0;
 
-  const displayCurrentPercentage = isComplete ? 100 : (currentProgress.percentage || 0);
+  const displayCurrentPercentage = isComplete
+    ? allFailed || isCancelled
+      ? 0
+      : 100
+    : currentProgress.percentage || 0;
 
-  // Approximate remaining time
-  const remainingVideos = Math.max(0, totalVideos - completedCount);
+  // Remaining-time estimate from fractional progress units
+  const remainingUnits = Math.max(0, totalVideos - unitsDone);
   const estRemainingSeconds = isComplete
     ? 0
-    : (completedCount > 0 && elapsedSeconds > 0
-        ? Math.round((elapsedSeconds / completedCount) * remainingVideos)
-        : currentProgress.eta_seconds || 0);
+    : unitsDone > 0 && elapsedSeconds > 0
+      ? Math.round((elapsedSeconds / unitsDone) * remainingUnits)
+      : currentProgress.eta_seconds || 0;
+
+  const statusLabel = getFriendlyStatusLabel(overallStatus, isComplete, allFailed, isMerging);
+  const videoNumber = currentIndex > 0 ? currentIndex : 1;
+
+  const headerText = isComplete
+    ? allFailed
+      ? `DOWNLOAD BATCH FAILED (${totalVideos} OF ${totalVideos})`
+      : `DOWNLOAD BATCH FINISHED (${totalVideos} OF ${totalVideos})`
+    : isPaused
+      ? `PAUSED - VIDEO ${videoNumber} OF ${totalVideos}`
+      : isMerging
+        ? `MERGING VIDEO ${videoNumber} OF ${totalVideos}`
+        : `DOWNLOADING VIDEO ${videoNumber} OF ${totalVideos}`;
+
+  const dotClass = allFailed
+    ? 'bg-[#FF3366]'
+    : isPaused
+      ? 'bg-[#FFE600]'
+      : isComplete
+        ? 'bg-[#00FF66]'
+        : 'bg-[#00FF66] animate-ping';
 
   return (
     <div className="space-y-6">
@@ -53,40 +136,62 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
       <div className="bg-theme-card border-4 border-black shadow-brutal p-6 relative overflow-hidden transition-colors duration-200">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2">
-            <span className={`w-2.5 h-2.5 rounded-full bg-[#00FF66] ${isComplete ? '' : 'animate-ping'}`} />
+            <span className={`w-2.5 h-2.5 rounded-full ${dotClass}`} />
             <span className="font-mono text-xs font-black text-theme-text tracking-wider uppercase">
-              {isComplete
-                ? `DOWNLOAD BATCH FINISHED (${totalVideos} OF ${totalVideos})`
-                : `DOWNLOADING VIDEO ${currentIndex > 0 ? currentIndex : 1} OF ${totalVideos}`}
+              {headerText}
             </span>
           </div>
           <span className="font-mono text-xs text-theme-secondary bg-theme-surface px-2.5 py-1 border border-black font-bold">
-            STATUS: <span className="text-theme-text font-black uppercase">{isComplete ? 'COMPLETED' : overallStatus}</span>
+            STATUS: <span className="text-theme-text font-black">{statusLabel}</span>
           </span>
         </div>
 
         {/* Video Title */}
         <h4 className="font-mono font-black text-xl text-theme-text mb-4 truncate flex items-center gap-2" title={currentTitle}>
-          <Film className="w-5 h-5 text-black bg-[#00FF66] p-0.5 border border-black flex-shrink-0" />
+          <Film
+            className={`w-5 h-5 p-0.5 border border-black flex-shrink-0 ${
+              allFailed ? 'text-white bg-[#FF3366]' : 'text-black bg-[#00FF66]'
+            }`}
+          />
           <span className="truncate">
             {isComplete
               ? overallStatus === 'cancelled'
                 ? 'Download batch cancelled.'
                 : summary.failed > 0
-                ? `Batch finished with ${summary.failed} failed item(s).`
-                : 'All downloads finalized successfully.'
-              : currentTitle || 'Preparing download stream...'}
+                  ? `Batch finished with ${summary.failed} failed item(s).`
+                  : 'All downloads finalized successfully.'
+              : isMerging
+                ? `${currentTitle || 'Video'} — Merging streams...`
+                : currentTitle || 'Preparing download stream...'}
           </span>
         </h4>
 
         {/* Progress Track */}
-        <div className="w-full bg-theme-surface border-3 border-black h-8 relative shadow-inner mb-3 overflow-hidden">
-          <div
-            className="bg-[#00FF66] h-full transition-all duration-300 flex items-center justify-end pr-2 text-black font-mono font-black text-xs border-r-2 border-black"
-            style={{ width: `${displayCurrentPercentage}%` }}
-          >
-            {displayCurrentPercentage > 10 && `${displayCurrentPercentage}%`}
-          </div>
+        <div
+          className="w-full bg-theme-surface border-3 border-black h-8 relative shadow-inner mb-3 overflow-hidden"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={isIndeterminate ? undefined : Math.round(displayCurrentPercentage)}
+          aria-valuetext={isIndeterminate ? 'Downloading, file size unknown' : undefined}
+          aria-label={`Current video progress: ${currentTitle || 'Preparing download'}`}
+        >
+          {isIndeterminate ? (
+            <div className="bg-[#00FF66]/80 h-full w-full animate-pulse flex items-center justify-center text-black font-mono font-black text-xs">
+              DOWNLOADING...
+            </div>
+          ) : (
+            <div
+              className={`h-full transition-all duration-300 flex items-center justify-end pr-2 font-mono font-black text-xs border-r-2 border-black ${
+                allFailed ? 'bg-[#FF3366] text-white' : 'bg-[#00FF66] text-black'
+              } ${isMerging ? 'animate-pulse' : ''}`}
+              style={{ width: `${displayCurrentPercentage}%` }}
+            >
+              {isMerging
+                ? 'MERGING...'
+                : displayCurrentPercentage > 10 && `${displayCurrentPercentage}%`}
+            </div>
+          )}
         </div>
 
         {/* Stats Grid */}
@@ -94,7 +199,11 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
           <div className="bg-theme-surface p-2.5 border border-black">
             <span className="text-theme-muted font-bold block text-[10px]">PROGRESS</span>
             <span className="font-black text-theme-text text-sm">
-              {currentProgress.percentage || 0}%
+              {isMerging
+                ? 'Merging...'
+                : isIndeterminate
+                  ? '...'
+                  : `${displayCurrentPercentage}%`}
             </span>
           </div>
           <div className="bg-theme-surface p-2.5 border border-black">
@@ -107,7 +216,8 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
           <div className="bg-theme-surface p-2.5 border border-black">
             <span className="text-theme-muted font-bold block text-[10px]">DOWNLOADED</span>
             <span className="font-black text-theme-text text-sm">
-              {formatBytes(currentProgress.bytes_downloaded)} / {formatBytes(currentProgress.total_bytes)}
+              {formatBytes(currentProgress.bytes_downloaded)} /{' '}
+              {currentProgress.total_bytes > 0 ? formatBytes(currentProgress.total_bytes) : 'Unknown'}
             </span>
           </div>
           <div className="bg-theme-surface p-2.5 border border-black">
@@ -130,14 +240,31 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
             </h5>
           </div>
           <div className="font-mono text-xs text-theme-text font-bold">
-            COMPLETED: <span className="font-black text-black bg-[#00FF66] px-1 border border-black">{completedCount}</span> / {totalVideos}
+            COMPLETED:{' '}
+            <span
+              className={`font-black px-1 border border-black ${
+                allFailed ? 'text-white bg-[#FF3366]' : 'text-black bg-[#00FF66]'
+              }`}
+            >
+              {doneCount}
+            </span>{' '}
+            / {totalVideos}
           </div>
         </div>
 
         {/* Overall Progress Bar */}
-        <div className="w-full bg-theme-surface border-2 border-black h-6 relative mb-3 overflow-hidden">
+        <div
+          className="w-full bg-theme-surface border-2 border-black h-6 relative mb-3 overflow-hidden"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(overallPercentage)}
+          aria-label={`Overall queue progress: ${doneCount} of ${totalVideos} videos`}
+        >
           <div
-            className="bg-black text-[#00FF66] h-full transition-all duration-300 flex items-center justify-end pr-2 font-mono font-bold text-xs"
+            className={`h-full transition-all duration-300 flex items-center justify-end pr-2 font-mono font-bold text-xs ${
+              allFailed ? 'bg-[#FF3366] text-white' : 'bg-black text-[#00FF66]'
+            }`}
             style={{ width: `${overallPercentage}%` }}
           >
             {overallPercentage > 8 && `${overallPercentage}%`}

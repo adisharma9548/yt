@@ -52,6 +52,7 @@ export interface QueueProgress {
   total_bytes: number;
   speed_mbps: number;
   eta_seconds: number;
+  stage?: string | null;
 }
 
 export interface QueueItemState {
@@ -82,6 +83,7 @@ export interface QueueSummary {
 export interface QueueStatusResponse {
   queue_id: string;
   overall_status: 'idle' | 'downloading' | 'paused' | 'completed' | 'cancelled';
+  elapsed_seconds?: number;
   current_video_index: number;
   current_video_id: string;
   current_video_title: string;
@@ -105,3 +107,15 @@ export interface HealthResponse {
   default_download_dir?: string;
   free_space_mb?: number;
 }
+
+export interface AuthUser {
+  id: number;
+  email: string;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  user: AuthUser;
+}
+
+export type AuthView = 'landing' | 'login' | 'signup';

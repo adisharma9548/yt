@@ -110,6 +110,7 @@ export const DownloadPage: React.FC<DownloadPageProps> = ({
         summary={queueStatus.summary}
         overallStatus={queueStatus.overall_status}
         elapsedSeconds={elapsedSeconds}
+        items={queueStatus.queue_items}
       />
 
       {/* Full Queue Items Status Table */}

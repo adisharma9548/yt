@@ -82,3 +82,22 @@ class HealthResponse(BaseModel):
     version: str
     default_download_dir: Optional[str] = None
     free_space_mb: Optional[int] = None
+
+
+class AuthRequest(BaseModel):
+    email: str = Field(..., description="Gmail address")
+    password: str = Field(..., description="Account password (minimum 8 characters)")
+
+
+class AuthUserResponse(BaseModel):
+    id: int
+    email: str
+    created_at: str
+
+
+class AuthResponse(BaseModel):
+    user: AuthUserResponse
+
+
+class LogoutResponse(BaseModel):
+    status: str

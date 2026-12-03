@@ -22,6 +22,13 @@ except (OSError, PermissionError):
 DEFAULT_DOWNLOAD_DIR = Path.home() / "Downloads"
 QUEUE_STATE_FILE = TEMP_DIR / "queue_state.json"
 
+# Auth & SQLite Database Config
+DATA_DIR = BASE_DIR / "data"
+AUTH_DB_PATH = Path(os.getenv("AUTH_DB_PATH", str(DATA_DIR / "app.db")))
+SESSION_COOKIE_NAME = "yt_session"
+SESSION_TTL_DAYS = 7
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").strip().lower() in ("1", "true", "yes")
+
 # Server Config
 HOST = os.getenv("APP_HOST", "127.0.0.1")
 PORT = int(os.getenv("APP_PORT", 8000))

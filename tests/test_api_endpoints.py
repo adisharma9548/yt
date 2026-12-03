@@ -1,7 +1,20 @@
+import pytest
 from fastapi.testclient import TestClient
 from backend.main import app
 
 client = TestClient(app)
+
+
+@pytest.fixture
+def auth_client():
+    """Returns a TestClient authenticated via /api/auth/signup for protected route tests."""
+    with TestClient(app) as c:
+        resp = c.post(
+            "/api/auth/signup",
+            json={"email": "tester@gmail.com", "password": "password123"},
+        )
+        assert resp.status_code == 201
+        yield c
 
 
 def test_vercel_entrypoint_import():
@@ -18,8 +31,8 @@ def test_health_check():
     assert data["version"] == "1.0.0"
 
 
-def test_analyze_invalid_url():
-    response = client.post("/api/analyze", json={
+def test_analyze_invalid_url(auth_client):
+    response = auth_client.post("/api/analyze", json={
         "url": "https://example.com/video"
     })
     assert response.status_code == 400
@@ -28,8 +41,8 @@ def test_analyze_invalid_url():
     assert data["detail"]["error"] == "INVALID_URL"
 
 
-def test_download_start_and_status(tmp_path):
-    response = client.post("/api/download/start", json={
+def test_download_start_and_status(auth_client, tmp_path):
+    response = auth_client.post("/api/download/start", json={
         "videos": [
             {
                 "video_id": "test_v1",
@@ -50,19 +63,19 @@ def test_download_start_and_status(tmp_path):
     assert data["total_videos"] == 1
 
     # Check status endpoint
-    status_resp = client.get("/api/download/status")
+    status_resp = auth_client.get("/api/download/status")
     assert status_resp.status_code == 200
     status_data = status_resp.json()
     assert "queue_items" in status_data
     assert "summary" in status_data
 
 
-def test_download_start_without_folder_uses_staging(tmp_path):
+def test_download_start_without_folder_uses_staging(auth_client, tmp_path):
     """Omitting download_folder stages internally instead of writing to user Downloads."""
     from pathlib import Path
     from backend.downloader.queue_manager import queue_manager
 
-    resp = client.post("/api/download/start", json={
+    resp = auth_client.post("/api/download/start", json={
         "videos": [
             {
                 "video_id": "test_v2",
@@ -80,8 +93,8 @@ def test_download_start_without_folder_uses_staging(tmp_path):
     assert "Downloads" not in Path(queue_manager.download_folder).parts
 
 
-def test_folder_validate(tmp_path):
-    response = client.post("/api/folder-validate", json={"folder": str(tmp_path)})
+def test_folder_validate(auth_client, tmp_path):
+    response = auth_client.post("/api/folder-validate", json={"folder": str(tmp_path)})
     assert response.status_code == 200
     data = response.json()
     assert data["exists"] is True
@@ -89,8 +102,8 @@ def test_folder_validate(tmp_path):
     assert data["free_space_mb"] > 0
 
 
-def test_folder_validate_invalid():
-    response = client.post("/api/folder-validate", json={"folder": "Z:\\NonExistentDrive_XYZ_123\\Subfolder"})
+def test_folder_validate_invalid(auth_client):
+    response = auth_client.post("/api/folder-validate", json={"folder": "Z:\\NonExistentDrive_XYZ_123\\Subfolder"})
     assert response.status_code == 400
     data = response.json()
     assert "detail" in data
@@ -104,7 +117,7 @@ def test_filesystem_explorer_removed():
     assert client.post("/api/filesystem/create-folder", json={"parent_path": ".", "folder_name": "x"}).status_code == 404
 
 
-def test_download_completed_file_endpoint(tmp_path):
+def test_download_completed_file_endpoint(auth_client, tmp_path):
     """Completed queue items can be streamed safely via /api/download/file/{item_id}."""
     from backend.downloader.queue_manager import queue_manager
     from backend.models.queue_item import QueueItem
@@ -125,12 +138,12 @@ def test_download_completed_file_endpoint(tmp_path):
     )
     queue_manager.items.append(item)
     try:
-        resp = client.get("/api/download/file/dl_test_item")
+        resp = auth_client.get("/api/download/file/dl_test_item")
         assert resp.status_code == 200
         assert resp.content == b"mp4-binary-payload"
         assert "attachment" in resp.headers.get("content-disposition", "").lower()
 
-        missing = client.get("/api/download/file/nonexistent_id")
+        missing = auth_client.get("/api/download/file/nonexistent_id")
         assert missing.status_code == 404
     finally:
         queue_manager.items = [i for i in queue_manager.items if i.id != "dl_test_item"]

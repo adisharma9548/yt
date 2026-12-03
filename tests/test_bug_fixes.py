@@ -364,3 +364,140 @@ def test_get_ytdlp_cookiefile_env_modes(tmp_path, monkeypatch):
     content = (tmp_path / "yt_cookies.txt").read_text(encoding="utf-8")
     assert ".youtube.com" in content
     assert "\\n" not in content
+
+
+def test_progress_tracker_unknown_size_stays_zero():
+    """Unknown total_bytes (0 or None) keeps total_bytes=0 and percentage=0.0 instead of 100%."""
+    from backend.downloader.progress_tracker import ProgressTracker
+    from backend.models.queue_item import QueueItem
+
+    tracker = ProgressTracker()
+    item = QueueItem(id="u1", playlist_index=1, video_id="v1", title="Unknown", url="https://youtube.com/watch?v=v1")
+
+    tracker.update_item_progress(item, bytes_downloaded=500000, total_bytes=0)
+    assert item.progress.bytes_downloaded == 500000
+    assert item.progress.total_bytes == 0
+    assert item.progress.percentage == 0.0
+
+    tracker.update_item_progress(item, bytes_downloaded=None, total_bytes=None)
+    assert item.progress.bytes_downloaded == 0
+    assert item.progress.total_bytes == 0
+    assert item.progress.percentage == 0.0
+
+
+def test_download_worker_multistream_and_merging_progress(tmp_path, monkeypatch):
+    """Multi-stream downloads accumulate bytes across streams without 0% reset or premature 100%, and emit merging stage."""
+    import yt_dlp
+    from backend.downloader.download_worker import DownloadWorker
+    from backend.downloader.progress_tracker import ProgressTracker
+    from backend.models.queue_item import QueueItem
+
+    emitted = []
+    tracker = ProgressTracker(broadcast_callback=emitted.append)
+    tracker.emit_interval = 0.0  # emit every update in test
+    worker = DownloadWorker(progress_tracker=tracker)
+
+    out_file = tmp_path / "001 - Multi.mp4"
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def download(self, urls):
+            ph = self.opts["progress_hooks"][0]
+            pph = self.opts["postprocessor_hooks"][0]
+            info_dict = {
+                "requested_formats": [
+                    {"filesize": 800},
+                    {"filesize_approx": 200},
+                ]
+            }
+            # Stream 1 (video): 400 / 800 -> 40% of 1000
+            ph({
+                "status": "downloading",
+                "downloaded_bytes": 400,
+                "total_bytes": 800,
+                "total_bytes_estimate": None,
+                "speed": None,
+                "eta": None,
+                "info_dict": info_dict,
+            })
+            # Stream 1 finishes: must NOT emit 100%
+            ph({
+                "status": "finished",
+                "downloaded_bytes": 800,
+                "total_bytes": 800,
+                "info_dict": info_dict,
+            })
+            # Stream 2 (audio): 100 / 200 -> 90% of 1000 (not 50%!)
+            ph({
+                "status": "downloading",
+                "downloaded_bytes": 100,
+                "total_bytes": 200,
+                "speed": 1024,
+                "eta": 1,
+                "info_dict": info_dict,
+            })
+            ph({
+                "status": "finished",
+                "downloaded_bytes": 200,
+                "total_bytes": 200,
+                "info_dict": info_dict,
+            })
+            # FFmpeg merge hook
+            pph({"status": "started", "postprocessor": "Merger"})
+            out_file.write_bytes(b"x" * 990)
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+
+    item = QueueItem(
+        id="multi_1",
+        playlist_index=1,
+        video_id="vid_multi",
+        title="Multi",
+        url="https://youtube.com/watch?v=vid_multi",
+        filename="001 - Multi.mp4",
+        download_folder=str(tmp_path),
+    )
+
+    ok = worker._execute_yt_dlp(item, out_file)
+    assert ok is True
+
+    percentages = [e["current_video"]["percentage"] for e in emitted]
+    stages = [e["current_video"]["stage"] for e in emitted]
+    assert percentages[0] == 40.0
+    assert percentages[1] == 90.0
+    assert 100.0 not in percentages[:2]  # first stream finished did not emit 100%
+    assert stages[-1] == "merging"
+
+
+def test_queue_manager_elapsed_seconds_pauses_and_exposes(tmp_path, monkeypatch):
+    """QueueManager exposes elapsed_seconds in status response and freezes it while paused."""
+    import sys
+    import time
+    import backend.downloader.queue_manager  # noqa: F401
+    qm_mod = sys.modules["backend.downloader.queue_manager"]
+    monkeypatch.setattr(qm_mod, "QUEUE_STATE_FILE", tmp_path / "elapsed_state.json")
+
+    qm = QueueManager()
+    qm.items = []
+    qm.overall_status = "downloading"
+    qm.accumulated_elapsed = 10.0
+    qm.segment_start_time = time.time() - 5.0
+
+    status_running = qm.get_status_response()
+    assert status_running["elapsed_seconds"] >= 14
+
+    assert qm.pause() is True
+    paused_elapsed = qm.get_status_response()["elapsed_seconds"]
+    assert paused_elapsed >= 14
+
+    # Simulate time passing while paused: elapsed_seconds must stay frozen
+    qm.segment_start_time = 0.0
+    assert qm.get_status_response()["elapsed_seconds"] == paused_elapsed

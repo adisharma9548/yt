@@ -13,21 +13,28 @@ class ProgressTracker:
     def update_item_progress(
         self,
         item: QueueItem,
-        bytes_downloaded: int,
-        total_bytes: int,
+        bytes_downloaded: Optional[int],
+        total_bytes: Optional[int],
         speed_bytes: Optional[float] = None,
         eta_seconds: Optional[int] = None,
-        force_emit: bool = False
+        force_emit: bool = False,
+        stage: Optional[str] = None,
     ):
         """Updates item progress and emits throttled progress event."""
-        item.progress.bytes_downloaded = bytes_downloaded
-        item.progress.total_bytes = max(total_bytes, bytes_downloaded)
+        downloaded = max(0, int(bytes_downloaded or 0))
+        total = max(0, int(total_bytes or 0))
+        item.progress.bytes_downloaded = downloaded
 
-        if item.progress.total_bytes > 0:
-            percentage = round((bytes_downloaded / item.progress.total_bytes) * 100, 1)
+        if total > 0:
+            item.progress.total_bytes = max(total, downloaded)
+            percentage = round((downloaded / item.progress.total_bytes) * 100, 1)
             item.progress.percentage = min(100.0, max(0.0, percentage))
         else:
+            item.progress.total_bytes = 0
             item.progress.percentage = 0.0
+
+        if stage is not None:
+            item.progress.stage = stage
 
         if speed_bytes is not None:
             item.progress.speed_mbps = round(max(0.0, float(speed_bytes)) / (1024 * 1024), 2)
@@ -56,6 +63,7 @@ class ProgressTracker:
                 "total_bytes": current_item.progress.total_bytes,
                 "speed_mbps": current_item.progress.speed_mbps,
                 "eta_seconds": current_item.progress.eta_seconds,
+                "stage": current_item.progress.stage,
             },
             "queue_summary": queue_summary or {}
         }

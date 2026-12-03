@@ -1,6 +1,6 @@
 import uuid
 from pathlib import Path
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 
 from .schemas import (
@@ -23,6 +23,7 @@ from ..services.filesystem_service import (
 from ..downloader.queue_manager import queue_manager
 from ..models.enums import DownloadStatus, ExistingFilePolicy
 from ..config import DEFAULT_DOWNLOAD_DIR, TEMP_DIR
+from ..auth.dependencies import get_current_user
 
 router = APIRouter(prefix="/api")
 
@@ -42,7 +43,7 @@ def health_check():
     )
 
 
-@router.post("/analyze", response_model=AnalyzeResponse)
+@router.post("/analyze", response_model=AnalyzeResponse, dependencies=[Depends(get_current_user)])
 def analyze_url(request: AnalyzeRequest):
     """Analyzes a YouTube video or playlist URL and extracts metadata."""
     result = youtube_service.analyze_url(request.url)
@@ -57,7 +58,7 @@ def analyze_url(request: AnalyzeRequest):
     return result
 
 
-@router.post("/download/start", response_model=StartDownloadResponse)
+@router.post("/download/start", response_model=StartDownloadResponse, dependencies=[Depends(get_current_user)])
 def start_download(request: StartDownloadRequest):
     """Initializes and begins downloading the requested video queue."""
     if not request.videos:
@@ -105,13 +106,13 @@ def start_download(request: StartDownloadRequest):
     )
 
 
-@router.get("/download/status")
+@router.get("/download/status", dependencies=[Depends(get_current_user)])
 def get_download_status():
     """Returns real-time queue status, current video progress, and summary."""
     return queue_manager.get_status_response()
 
 
-@router.post("/download/pause")
+@router.post("/download/pause", dependencies=[Depends(get_current_user)])
 def pause_download(request: QueueActionRequest):
     """Pauses the download queue."""
     paused = queue_manager.pause()
@@ -121,7 +122,7 @@ def pause_download(request: QueueActionRequest):
     }
 
 
-@router.post("/download/resume")
+@router.post("/download/resume", dependencies=[Depends(get_current_user)])
 def resume_download(request: QueueActionRequest):
     """Resumes the download queue."""
     resumed = queue_manager.resume()
@@ -131,7 +132,7 @@ def resume_download(request: QueueActionRequest):
     }
 
 
-@router.post("/download/cancel")
+@router.post("/download/cancel", dependencies=[Depends(get_current_user)])
 def cancel_current_video(request: QueueActionRequest):
     """Cancels the current video and skips to the next video."""
     res = queue_manager.cancel_current()
@@ -142,7 +143,7 @@ def cancel_current_video(request: QueueActionRequest):
     }
 
 
-@router.post("/download/cancel-all")
+@router.post("/download/cancel-all", dependencies=[Depends(get_current_user)])
 def cancel_entire_queue(request: QueueActionRequest):
     """Cancels all pending and in-progress downloads."""
     count = queue_manager.cancel_all()
@@ -152,7 +153,7 @@ def cancel_entire_queue(request: QueueActionRequest):
     }
 
 
-@router.post("/download/retry-failed")
+@router.post("/download/retry-failed", dependencies=[Depends(get_current_user)])
 def retry_failed_videos(request: QueueActionRequest):
     """Retries only the failed videos in the current queue."""
     new_qid = queue_manager.retry_failed()
@@ -164,7 +165,7 @@ def retry_failed_videos(request: QueueActionRequest):
     }
 
 
-@router.get("/download/file/{item_id}")
+@router.get("/download/file/{item_id}", dependencies=[Depends(get_current_user)])
 def download_completed_file(item_id: str):
     """Streams a completed queue file with Content-Disposition attachment for browser Save As."""
     target_item = next((i for i in queue_manager.items if i.id == item_id), None)
@@ -194,7 +195,7 @@ def download_completed_file(item_id: str):
     )
 
 
-@router.post("/folder-select", response_model=FolderSelectResponse)
+@router.post("/folder-select", response_model=FolderSelectResponse, dependencies=[Depends(get_current_user)])
 def select_folder(request: FolderSelectRequest):
     """Opens native OS folder picker dialog via clean subprocess."""
     import subprocess
@@ -256,7 +257,7 @@ def select_folder(request: FolderSelectRequest):
     )
 
 
-@router.post("/folder-validate", response_model=FolderSelectResponse)
+@router.post("/folder-validate", response_model=FolderSelectResponse, dependencies=[Depends(get_current_user)])
 def validate_folder(request: OpenFolderRequest):
     """Validates any typed or pasted folder path and returns free disk space without creating folders."""
     val = validate_download_directory(request.folder, create_if_missing=False)
@@ -273,7 +274,7 @@ def validate_folder(request: OpenFolderRequest):
     )
 
 
-@router.post("/folder-open")
+@router.post("/folder-open", dependencies=[Depends(get_current_user)])
 def open_folder(request: OpenFolderRequest):
     """Opens the destination folder in Windows Explorer and brings window to front."""
     success = open_folder_in_explorer(request.folder)

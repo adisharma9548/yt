@@ -19,6 +19,7 @@ venv/
 *.db
 *.sqlite
 *.sqlite3
+backend/data/app.db
 
 # Node
 node_modules/
